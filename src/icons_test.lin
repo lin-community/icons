@@ -343,3 +343,64 @@ fun TestRenderIconToSurfaceOffsetPlacement(t: ^testing.Test) {
 	}
 	t.Assert(botRightPainted > 10, "icon strokes must appear in offset destination quadrant")
 }
+
+@Test
+fun TestPackedCatalogHashAndRasterCompositingModes(t: ^testing.Test) {
+	// Verify every icon in ListAll() resolves to its exact index via O(1) FNV-1a lookup.
+	let all = ListAll()
+	t.Equal(all.Len(), ICON_COUNT)
+	var i: I64 = 0
+	for i < all.Len() {
+		let idx = FindIconIndex(all[i])
+		t.Equal(idx, i)
+		i += 1
+	}
+	// Clean fast paths for EscapeSvgAttr & SanitizeSymbolId preserve inputs verbatim.
+	t.Equal(EscapeSvgAttr("#22d3ee"), "#22d3ee")
+	t.Equal(SanitizeSymbolId("app-icon_01"), "app-icon_01")
+	t.Equal(SanitizeSymbolId("a/b:c"), "a-b-c")
+
+	// Opaque and semi-transparent background compositing in RenderIconRgba.
+	match RenderIconRgba("database", 24, 0x102030FFu32, 0xFFFFFFFFu32, 2.0) {
+		.Some(buf) => {
+			t.Equal(buf.Len(), 24 * 24)
+			var changed: I64 = 0
+			var k: I64 = 0
+			for k < buf.Len() {
+				t.Equal(buf[k] & 0xFFu32, 0xFFu32)
+				if buf[k] != 0x102030FFu32 {
+					changed += 1
+				}
+				k += 1
+			}
+			t.Assert(changed > 20, "opaque bg rasterization must blend visible strokes")
+		}
+		.None => t.Fail("opaque bg RenderIconRgba failed")
+	}
+	match RenderIconRgba("check", 24, 0x10203080u32, 0xFF000080u32, 2.0) {
+		.Some(buf) => {
+			t.Equal(buf.Len(), 24 * 24)
+			var changed: I64 = 0
+			var k: I64 = 0
+			for k < buf.Len() {
+				if buf[k] != 0x10203080u32 {
+					changed += 1
+				}
+				k += 1
+			}
+			t.Assert(changed > 10, "semi-transparent bg rasterization must blend visible strokes")
+		}
+		.None => t.Fail("semi-transparent bg RenderIconRgba failed")
+	}
+	// Fully transparent foreground leaves background untouched.
+	match RenderIconRgba("check", 16, 0x112233FFu32, 0xFFFFFF00u32, 2.0) {
+		.Some(buf) => {
+			var k: I64 = 0
+			for k < buf.Len() {
+				t.Equal(buf[k], 0x112233FFu32)
+				k += 1
+			}
+		}
+		.None => t.Fail("transparent fg RenderIconRgba failed")
+	}
+}

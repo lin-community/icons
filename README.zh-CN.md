@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-纯 Lin 矢量图标库（`v0.1.0`，`Lin >= 0.22.0`）：将 **208** 枚原创 24×24 几何图标编译进 `.rodata`，覆盖 8 大分类（`System` 系统、`Navigation` 导航、`Data` 数据、`Server` 服务器、`Security` 安全、`Industrial` 工业、`Media` 媒体、`Office` 办公，每类 26 枚）。提供 `IconProvider` DIP Trait、XSS 安全的内联 `<svg>` 输出、原始 Path `d` 读取以及 `draw2d.CanvasRgba` 光栅化。
+纯 Lin 矢量图标库（`v0.1.2`，`Lin >= 0.22.0-rc.1`）：将 **208** 枚原创 24×24 几何图标编译进 `.rodata`，覆盖 8 大分类（`System` 系统、`Navigation` 导航、`Data` 数据、`Server` 服务器、`Security` 安全、`Industrial` 工业、`Media` 媒体、`Office` 办公，每类 26 枚）。提供 `IconProvider` DIP Trait、XSS 安全的内联 `<svg>` 输出、原始 Path `d` 读取以及 `draw2d.CanvasRgba` 光栅化。
 
 ## 核心特性
 
@@ -38,17 +38,17 @@ let pixels = icons.RenderIconRgba("server", 24, 0x00000000u32, 0xFFFFFFFFu32, 2.
 
 ## 基准测试
 
-在 `Lin 0.22.0-dev` 快照（native，commit `7f89c45`）上实测：
+在 `Lin 0.22.0-rc.1`（`aarch64-macos`，`lin bench --opt speed --samples 5 --time 200ms`）上实测：
 
-| 基准项 | 耗时 | 内存 / 分配次数 |
-| --- | --- | --- |
-| `BenchIconInlineSvg` | `16.4 us` | `1014 B`，`8 allocs` |
-| `BenchIconRaster24x24` | `56.2 us` | `5.5 KB`，`4 allocs` |
+| 基准项 | `0.1.1` 基线 | `0.1.2` 优化后 | 加速比 | 内存 / 分配次数（`0.1.1` -> `0.1.2`） |
+| --- | --- | --- | --- | --- |
+| `BenchIconInlineSvg` | `15.4 us` | `467.9 ns` | **32.9×** | `1.0 KB / 8a` -> `352 B / 2a` |
+| `BenchIconRaster24x24` | `76.6 us` | `23.1 us` | **3.32×** | `5.3 KB / 4a` -> `3.4 KB / 4a` |
 
 ## 跨目标支持与说明
 
-- 已通过 `native --include-tests`、`x86_64-linux`、`wasm32-wasi`、`js-none` 零警告检查。
-- 依赖 `lin-community/draw2d`（`>=0.2.3`）。内置 208 枚面向 24×24 viewBox 的几何描边图标。
+- 已通过 `native`、`x86_64-linux`、`x86_64-windows`、`wasm32-wasi`、`js-none`（含 `--include-tests`）零警告检查。
+- 依赖 `lin-community/draw2d`（`>=0.2.3`，锁定 `0.3.0`）。内置 208 枚面向 24×24 viewBox 的几何描边图标。
 
 ## 验证
 

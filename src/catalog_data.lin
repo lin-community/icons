@@ -3,6 +3,9 @@
 /// Total number of compiled icons in the default catalog.
 pub const ICON_COUNT: I64 = 208
 
+const ICON_PER_CATEGORY: I64 = 26
+const ICON_HASH_MASK: I64 = 511
+
 /// Categories organizing the 208 compiled icons (26 icons per category).
 pub enum IconCategory {
 	System
@@ -38,255 +41,114 @@ pub struct IconDef {
 	pub pathData: String
 }
 
-const ICON_NAMES: Slice[String] = [
-	"settings", "power", "cpu", "memory", "terminal", "sliders", "bell", "bell-off", "trash",
-	"refresh", "sync", "sun", "moon", "battery", "wifi", "bluetooth", "clock", "check",
-	"check-circle", "x", "plus", "minus", "info", "alert-circle", "alert-triangle", "help-circle",
-	"home", "menu", "arrow-up", "arrow-down", "arrow-left", "arrow-right", "chevron-up",
-	"chevron-down", "chevron-left", "chevron-right", "compass", "map", "map-pin", "search",
-	"zoom-in", "zoom-out", "external-link", "link", "log-in", "log-out", "filter", "sort", "grid",
-	"list", "layers", "sidebar", "database", "table", "bar-chart", "line-chart", "pie-chart",
-	"trending-up", "trending-down", "activity", "hash", "percent", "sigma", "csv", "json", "binary",
-	"funnel", "scatter", "gauge", "kpi", "merge", "split", "archive", "download", "upload",
-	"import-data", "export-data", "hard-drive", "server", "cloud", "cloud-off", "cloud-up",
-	"cloud-down", "globe", "network", "router", "api", "webhook", "container", "cluster", "pod",
-	"load-balancer", "proxy", "dns", "queue", "stream", "cache", "uptime", "pulse", "plug",
-	"signal", "rss", "branch", "commit", "shield", "shield-check", "shield-alert", "shield-off",
-	"lock", "unlock", "key", "fingerprint", "eye", "eye-off", "user", "users", "user-check",
-	"user-x", "badge", "cert", "audit", "firewall", "bug", "ban", "scan", "qr", "token", "vault",
-	"skull", "radar", "factory", "cog", "wrench", "hammer", "bolt", "thermometer", "droplet",
-	"flame", "wind", "fan", "valve", "pipe", "sensor", "plc", "robot", "arm", "truck", "warehouse",
-	"box-pkg", "barcode", "scale", "compass-ind", "battery-charge", "solar", "chip", "alarm",
-	"play", "pause", "stop", "skip-back", "skip-forward", "rewind", "fast-forward", "volume",
-	"volume-mute", "mic", "mic-off", "camera", "video", "video-off", "image", "film", "music",
-	"headphones", "radio", "tv", "speaker", "repeat", "shuffle", "maximize", "minimize", "cast",
-	"file", "file-text", "file-pdf", "file-code", "folder", "folder-open", "folder-plus",
-	"clipboard", "copy", "edit", "save", "printer", "mail", "inbox", "send", "calendar", "bookmark",
-	"tag", "paperclip", "book", "briefcase", "calculator", "credit-card", "dollar", "receipt",
-	"check-square",
-]
+// Packed `.rodata` strings eliminate per-call `Slice[String]` stack materialization.
+const ICON_NAMES_BLOB: String = "settingspowercpumemoryterminalslidersbellbell-offtrashrefreshsyncsunmoonbatterywifibluetoothclockcheckcheck-circlexplusminusinfoalert-circlealert-trianglehelp-circlehomemenuarrow-uparrow-downarrow-leftarrow-rightchevron-upchevron-downchevron-leftchevron-rightcompassmapmap-pinsearchzoom-inzoom-outexternal-linklinklog-inlog-outfiltersortgridlistlayerssidebardatabasetablebar-chartline-chartpie-charttrending-uptrending-downactivityhashpercentsigmacsvjsonbinaryfunnelscattergaugekpimergesplitarchivedownloaduploadimport-dataexport-datahard-driveservercloudcloud-offcloud-upcloud-downglobenetworkrouterapiwebhookcontainerclusterpodload-balancerproxydnsqueuestreamcacheuptimepulseplugsignalrssbranchcommitshieldshield-checkshield-alertshield-offlockunlockkeyfingerprinteyeeye-offuserusersuser-checkuser-xbadgecertauditfirewallbugbanscanqrtokenvaultskullradarfactorycogwrenchhammerboltthermometerdropletflamewindfanvalvepipesensorplcrobotarmtruckwarehousebox-pkgbarcodescalecompass-indbattery-chargesolarchipalarmplaypausestopskip-backskip-forwardrewindfast-forwardvolumevolume-mutemicmic-offcameravideovideo-offimagefilmmusicheadphonesradiotvspeakerrepeatshufflemaximizeminimizecastfilefile-textfile-pdffile-codefolderfolder-openfolder-plusclipboardcopyeditsaveprintermailinboxsendcalendarbookmarktagpaperclipbookbriefcasecalculatorcredit-carddollarreceiptcheck-square"
+const ICON_PATHS_BLOB: String = "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19 12h2 M3 12h2 M12 3v2 M12 19v2 M17.5 6.5l1.4-1.4 M5.1 18.9l1.4-1.4 M6.5 6.5L5.1 5.1 M18.9 18.9l-1.4-1.4M12 2v10 M18.4 6.6a9 9 0 1 1-12.8 0M6 6h12v12H6z M9 9h6v6H9z M9 2v4 M15 2v4 M9 18v4 M15 18v4 M2 9h4 M2 15h4 M18 9h4 M18 15h4M4 8h16v8H4z M8 16v3 M12 16v3 M16 16v3 M8 12h2 M12 12h4M4 17l6-6-6-6 M12 19h8M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M10 21h4M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18 M10 21h4 M3 3l18 18M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14 M10 11v6 M14 11v6M21 12a9 9 0 1 1-2.6-6.4L21 8 M21 3v5h-5M4 12a8 8 0 0 1 13.7-5.7L20 8 M20 3v5h-5 M20 12a8 8 0 0 1-13.7 5.7L4 16 M4 21v-5h5M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8zM2 7h17v10H2z M22 10v4 M6 11v2 M10 11v2M2 9a15 15 0 0 1 20 0 M5 13a10 10 0 0 1 14 0 M9 17a5 5 0 0 1 6 0 M12 20h0M6 7l12 10-6 5V2l6 5L6 17M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2M20 6L9 17l-5-5M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8 12l3 3 5-5M18 6L6 18 M6 6l12 12M12 5v14 M5 12h14M5 12h14M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11v5 M12 8h0M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v6 M12 16h0M12 3L2 20h20L12 3z M12 9v4 M12 17h0M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4 M12 17h0M3 11l9-8 9 8 M5 10v10h14V10 M9 20v-6h6v6M3 6h18 M3 12h18 M3 18h18M12 19V5 M5 12l7-7 7 7M12 5v14 M5 12l7 7 7-7M19 12H5 M12 19l-7-7 7-7M5 12h14 M12 5l7 7-7 7M18 15l-6-6-6 6M6 9l6 6 6-6M15 18l-6-6 6-6M9 18l6-6-6-6M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M16 8l-2 6-6 2 2-6 6-2zM3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z M9 3v15 M15 6v15M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z M12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3 M11 8v6 M8 11h6M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3 M8 11h6M18 13v6H5V6h6 M15 3h6v6 M10 14L21 3M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2M15 3h4v18h-4 M10 17l5-5-5-5 M15 12H3M9 21H5V3h4 M16 17l5-5-5-5 M21 12H9M3 4h18l-7 8v6l-4 2v-8L3 4zM7 4v16 M3 8l4-4 4 4 M17 20V4 M13 16l4 4 4-4M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3zM8 6h13 M8 12h13 M8 18h13 M3 6h1 M3 12h1 M3 18h1M12 2L2 7l10 5 10-5-10-5z M2 17l10 5 10-5 M2 12l10 5 10-5M3 4h18v16H3z M9 4v16M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3z M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3M3 4h18v16H3z M3 10h18 M3 15h18 M9 4v16 M15 4v16M3 20h18 M6 20v-8h3v8 M11 20V6h3v14 M16 20v-5h3v5M3 3v18h18 M6 15l4-4 4 3 6-7M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 3v9h9M22 7l-8.5 8.5-5-5L2 17 M16 7h6v6M22 17l-8.5-8.5-5 5L2 7 M16 17h6v-6M22 12h-4l-3 9L9 3l-3 9H2M4 9h16 M4 15h16 M10 3L8 21 M16 3l-2 18M19 5L5 19 M7 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 4H6l6 8-6 8h12M4 3h11l5 5v13H4z M14 3v6h6 M8 14h8 M8 17h8M8 4H6v6l-2 2 2 2v6h2 M16 4h2v6l2 2-2 2v6h-2M6 4h4v6H6z M14 14h4v6h-4z M15 4v6 M7 14v6M3 4h18l-6 7v7l-6 2v-9L3 4zM3 3v18h18 M7 14h1 M11 9h1 M15 13h1 M18 6h1M4 17a8 8 0 1 1 16 0 M12 17l4-6M3 5h18v14H3z M7 14v-4 M12 14V8 M17 14v-2M6 3v12 M18 9a9 9 0 0 1-9 9 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 3h5v5 M8 3H3v5 M12 22v-8l-7-7 M12 14l7-7M3 4h18v4H3z M5 8v12h14V8 M10 12h4M21 15v4H3v-4 M7 10l5 5 5-5 M12 15V3M21 15v4H3v-4 M17 8l-5-5-5 5 M12 3v12M4 4h16v6 M12 20V9 M8 16l4 4 4-4M4 14v6h16v-6 M12 4v11 M8 8l4-4 4 4M3 13h18v7H3z M3 13l3-8h12l3 8 M7 17h1 M11 17h1M3 4h18v7H3z M3 13h18v7H3z M7 7h1 M7 16h1 M11 7h6 M11 16h6M18 19H7a5 5 0 0 1-1-9.9A6 6 0 0 1 17.5 8 4.5 4.5 0 0 1 18 19zM18 19H7a5 5 0 0 1-1-9.9 M3 3l18 18M18 17h1a4 4 0 0 0-1-7.9A6 6 0 0 0 6.5 8 4 4 0 0 0 6 16 M12 12v8 M9 15l3-3 3 3M18 17h1a4 4 0 0 0-1-7.9A6 6 0 0 0 6.5 8 4 4 0 0 0 6 16 M12 20v-8 M9 17l3 3 3-3M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3 12h18 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4M3 13h18v7H3z M7 16h1 M11 16h1 M12 13V8 M8 6a6 6 0 0 1 8 0M4 8l4-4 4 4 M20 16l-4 4-4-4 M8 4v10 M16 20V10M18 16a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M6 16a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M12 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M12 8v5 M6 16l6-3 M18 16l-6-3M12 2l9 5v10l-9 5-9-5V7l9-5z M12 22V12 M21 7l-9 5-9-5M4 4h6v6H4z M14 4h6v6h-6z M9 14h6v6H9z M10 7h4 M7 10l3 4 M17 10l-3 4M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z M12 12a3 3 0 1 0 0-6M3 12h6 M15 6h6 M15 12h6 M15 18h6 M9 12l6-6 M9 12l6 6M4 5h5v14H4z M15 5h5v14h-5z M9 12h6 M13 9l2 3-2 3M4 6h16v4H4z M4 14h16v4H4z M8 8h1 M8 16h1M3 7h4v10H3z M10 7h4v10h-4z M17 7h4v10h-4zM3 6h12 M12 3l3 3-3 3 M3 12h18 M18 9l3 3-3 3 M3 18h9M13 2L4 14h7l-1 8 10-12h-7l0-8zM12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 6v6l4 2M3 12h4l2-6 4 12 2-6h6M9 3v5 M15 3v5 M6 8h12v4a6 6 0 0 1-12 0V8z M12 18v3M4 20v-4 M9 20v-8 M14 20v-12 M19 20V4M4 11a9 9 0 0 1 9 9 M4 4a16 16 0 0 1 16 16 M5 19h1M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9a9 9 0 0 1-9 9M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M3 12h6 M15 12h6M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4zM12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z M9 12l2 2 4-4M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z M12 8v4 M12 15h0M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z M3 3l18 18M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2M5 11h14v10H5z M8 11V7a4 4 0 0 1 7.7-1.5 M12 15v2M8 19a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M12 10l8-8 M17 5l3 3M12 3a7 7 0 0 0-7 7v4 M12 3a7 7 0 0 1 7 7v2 M9 10a3 3 0 0 1 6 0v6 M12 10v9M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M3 3l18 18M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21a7 7 0 0 1 14 0 M16 11a3 3 0 1 0 0-6 M19 21a5 5 0 0 0-3-4.6M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21a7 7 0 0 1 14 0 M16 11l2 2 4-4M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21a7 7 0 0 1 14 0 M17 8l5 5 M22 8l-5 5M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4l3-3z M9 12l2 2 4-4M4 3h16v14H4z M8 7h8 M8 11h5 M15 17v5l2-1.5 2 1.5v-5M5 3h14v18H5z M9 7h6 M9 11h6 M9 15l2 2 4-4M3 5h18v14H3z M3 10h18 M3 14h18 M9 5v5 M15 10v4 M9 14v5M8 6a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V6z M3 10h5 M16 10h5 M4 16l4-2 M20 16l-4-2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M5.6 5.6l12.8 12.8M3 7V3h4 M17 3h4v4 M21 17v4h-4 M7 21H3v-4 M7 12h10M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h3v3h-3z M18 18h3v3h-3zM12 2l9 5v10l-9 5-9-5V7l9-5z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 4h18v16H3z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M15 12h3 M6 19v2 M18 19v2M12 3a7 7 0 0 0-7 7c0 3 2 5 3 6v4h8v-4c1-1 3-3 3-6a7 7 0 0 0-7-7z M9 11h1 M14 11h1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M12 12l6-6M2 20h20V9l-6 4V9l-6 4V4H2v16z M6 16h2 M12 16h2 M18 16h1M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5 2.5-2.5zM14 4l6 6-2 2-6-6 2-2z M12 8L4 16l4 4 8-8M13 2L4 14h6l-1 8 10-12h-6l0-8zM10 4a2 2 0 1 1 4 0v9a4 4 0 1 1-4 0V4z M12 10v6M12 2l6 8a6 6 0 1 1-12 0l6-8zM12 2s6 5 6 11a6 6 0 1 1-12 0c0-3 2-5 3-7 0 2 2 2 2 0l1-4zM3 8h11a3 3 0 1 0-3-3 M3 12h15a3 3 0 1 1-3 3 M3 16h7a2 2 0 1 1-2 2M12 12a2 2 0 1 0 0-4 M12 12c0-5 4-8 6-6s-1 6-6 6z M12 12c5 0 8 4 6 6s-6-1-6-6z M12 12c0 5-4 8-6 6s1-6 6-6zM2 12h20 M8 8h8v8H8z M12 8V4 M7 4h10M3 8h10v8H3z M13 12h5v8h-5z M18 16h3M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M7 7a7 7 0 0 0 0 10 M17 7a7 7 0 0 1 0 10 M4 4a11 11 0 0 0 0 16 M20 4a11 11 0 0 1 0 16M4 3h16v18H4z M7 7h10v4H7z M7 14h2 M11 14h2 M15 14h2 M7 18h10M5 8h14v11H5z M12 3v5 M9 13h1 M14 13h1 M9 16h6 M2 12h3 M19 12h3M4 20h10 M6 20l4-8 6-4 4 2 M16 8l2-4M2 6h12v11H2z M14 10h5l3 4v3h-8 M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M18 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM2 20V8l10-5 10 5v12H2z M6 20v-8h12v8 M6 15h12M12 2l9 5v10l-9 5-9-5V7l9-5z M3 7l9 5 9-5 M12 12v10M3 5v14 M6 5v14 M9 5v14 M13 5v14 M16 5v14 M19 5v14 M21 5v14M12 3v18 M5 7h14 M3 13l3-6 3 6a3 3 0 0 1-6 0z M15 13l3-6 3 6a3 3 0 0 1-6 0z M8 21h8M12 2v20 M2 12h20 M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 7h16v10H2z M21 10v4 M10 9l-2 3h4l-2 3M4 14l2-8h12l2 8H4z M8 6l-1 8 M16 6l1 8 M12 6v8 M12 14v5 M8 19h8M7 7h10v10H7z M9 2v5 M15 2v5 M9 17v5 M15 17v5 M2 9h5 M2 15h5 M17 9h5 M17 15h5M12 20a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M12 9v4l2 2 M4 4l3 3 M20 4l-3 3M6 4l14 8-14 8V4zM6 4h4v16H6z M14 4h4v16h-4zM5 5h14v14H5zM19 20L9 12l10-8v16z M5 19V5M5 4l10 8-10 8V4z M19 5v14M11 19l-9-7 9-7v14z M22 19l-9-7 9-7v14zM13 19l9-7-9-7v14z M2 19l9-7-9-7v14zM11 5L6 9H2v6h4l5 4V5z M15.5 8.5a5 5 0 0 1 0 7 M18.5 5.5a9 9 0 0 1 0 13M11 5L6 9H2v6h4l5 4V5z M16 9l6 6 M22 9l-6 6M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3z M5 11a7 7 0 0 0 14 0 M12 18v4 M8 22h8M12 2a3 3 0 0 1 3 3v5 M9 12a3 3 0 0 0 5.5 1.7 M5 11a7 7 0 0 0 11.9 5 M3 3l18 18M3 7h4l2-3h6l2 3h4v13H3z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM3 6h13v12H3z M16 10l5-3v10l-5-3v-4zM3 6h10 M16 10l5-3v10l-5-3 M3 18h13v-4 M3 3l18 18M3 4h18v16H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z M21 15l-5-5L5 20M3 4h18v16H3z M7 4v16 M17 4v16 M3 9h4 M3 15h4 M17 9h4 M17 15h4M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 14v-3a9 9 0 0 1 18 0v3 M3 14h4v6H3z M17 14h4v6h-4zM3 9h18v11H3z M6 9l12-5 M8 14a2 2 0 1 0 0 4 M14 14h4 M14 17h4M3 7h18v12H3z M8 3l4 4 4-4M5 3h14v18H5z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 6h0M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7M4 14h6v6 M20 10h-6V4 M14 10l7-7 M3 21l7-7M2 16a6 6 0 0 1 6 6 M2 12a10 10 0 0 1 10 10 M2 8V5h20v14h-6M6 2h9l5 5v15H6z M14 2v6h6M6 2h9l5 5v15H6z M14 2v6h6 M9 13h6 M9 17h6M6 2h9l5 5v15H6z M14 2v6h6 M9 15c1-4 3-4 2 0s4 1 3-2M6 2h9l5 5v15H6z M14 2v6h6 M10 13l-2 2 2 2 M14 13l2 2-2 2M3 5h6l2 2h10v13H3zM3 19V5h6l2 2h9v4 M3 19l3-8h15l-3 8H3zM3 5h6l2 2h10v13H3z M12 11v6 M9 14h6M8 4h8v3H8z M6 5H4v16h16V5h-2 M9 12h6 M9 16h4M9 9h11v12H9z M5 15H4V3h12v1M12 20h9 M16.5 3.5l4 4L7 21H3v-4L16.5 3.5zM5 3h11l4 4v14H5z M8 3v5h7V3 M8 21v-7h8v7M6 9V3h12v6 M6 18H4v-7h16v7h-2 M6 14h12v7H6zM3 5h18v14H3z M3 6l9 7 9-7M3 13h5l2 3h4l2-3h5 M5 5h14l2 8v6H3v-6l2-8zM22 2L11 13 M22 2l-7 20-4-9-9-4 20-7zM3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4M6 3h12v18l-6-4-6 4V3zM3 12V3h9l9 9-9 9-9-9z M7.5 7.5h1M21 11.5l-8.5 8.5a5 5 0 0 1-7-7L14 4.5a3 3 0 0 1 4.2 4.2L9.7 17.2a1 1 0 0 1-1.4-1.4L16 8M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4V4z M20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6V4zM3 7h18v13H3z M8 7V4h8v3 M3 12h18M5 2h14v20H5z M8 6h8v3H8z M8 13h1 M12 13h1 M16 13h1 M8 17h1 M12 17h1 M16 17h1M2 5h20v14H2z M2 10h20 M6 15h4M12 2v20 M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6M5 2h14v20l-2-2-2 2-3-2-3 2-2-2-2 2V2z M9 7h6 M9 11h6 M9 15h4M3 3h18v18H3z M8 12l3 3 5-5"
+// 8 bytes per icon (base-64 offset by 48): nameOff(2), nameLen(1), pathOff(3), pathLen(2).
+const ICON_META_BLOB: String = #"0080002>08502>0S0=302a1I0@604:0g0F80510F0N705G0b0U40690e0Y806n0g0a507e0f0f708[0X0m409C1B1130:U2=1440<b0\1870=N0W1?40>5191C90?>0I1L50?W0a1Q50@H0?1V<0@W0c1b10AJ0E1c40A_0A1g50B0081l40B80f20<0Bn0f2<>0Cd0T2J;0DH1=2U40EU0Y2Y40F>0I2]80FW0F2e:0Fm0F2o:0GC0H39;0G[0F3D:0H10?3N<0H@0<3Z<0HL0?3f=0H[0=4370Hh0m4:30Ie0d4=70JY1B4D60Kk0e4J70L`154Q80Me0m4Y=0Nb0T4f40OF1G4j60P]0U5070QB0S5760Qe0K5=40R@0\5A40Rl0e5E40Sa0`5I60TQ0i5O70UJ0E5V80U_1i5^50WX0`5c90XH0a5l:0Y90L6690YU0_6?;0ZD0Q6J=0Ze0S6W80[H0I6_40[a0W6c70\H1@6j50]X0B6o30]j0[7240^U0\7660_A0Z7<60_k0K7B70`F0[7I50a10O7N30aP0Y7Q50b91Q7V50cZ0\7[70dF0R7b80dh0T7j60eL0U80;0f10P8;;0fQ0S8F:0g40_8P60gc0j8V50h]0n8[90i[0S8d80j>1>8l:0kL1?9650l[1L9;70n70m9B60o40j9H30on0^9K710\279R912c0e9[713X149b314\0h9e=15T0e:2516I0a:7317:0Y::517c0Z:?618M0d:E519A0O:J619`0a:P51:Q0F:U41:g0c:Y61;Z0U:_31<?0b:b61=11Q:h61>R0d:n61?F0d;4<1@:12;@<1A<15;L:1BA0o;V41C@0_;Z61Co0a;`31D`0i;c;1EY1:;n31Fc1@<171H30g<841Hj0h<<51Ib1S<A:1KE16<K61LK1<<Q51MW18<V41N_0d<Z51OS0Z<_81P=0g<g31Q41<<j31R@0h<m41S80b=121Sj14=351Tn10=851Un1;==51W91B=B51XK1F=G71Ya0h=N31ZY1]=Q61\F1H=W61]^0Y=]41^G0O=a;1^f0_=l71_U0M>351`20j>841`l12><31an1Z>?51cX0T>D41d<0T>H61d`1i>N31fY0m>Q51gV0o>V31hU0T>Y51i91V>^91j_0^>g71kM0c>n71l@0k?551m;1C?:;1nN0e?E>1oC0X?S51ok10?X420k1=?\522815?a423=0A?e523N0K?j423i0=?n92460L@7<24R0J@C624l0W@I<25S0T@U626717@[;27>0[@f327i1J@i729C1?A062:R0lA652;N0TA;92<20aAD52<c1;AI42=n0nAM52>l1FAR:2@B0eA\52A70mAa22B40JAc72BN0iAj62CG1>B072DU0dB782EI0YB?82F20ZBG42F\0kBK42GW0JBO92H10ZBX82H[0dB`92IO0iBi62JH0CBo;2J[0VC:;2KA0TCE92Ke0]CN42LR0LCR42Ln0ZCV42MX0YCZ72NA0\Ca42Nm0JCe52OG0[Cj42P20UCn82PW0UD682Q<0FD>32QR0QDA92R31HDJ42SK1GDN92Tb0QDW:2UC1=Da;2VP0NDl62Vn0jE272Wh0mE9<2Xe0K"#
+// 512-slot open-addressed FNV-1a table (2 bytes per slot, 0 = empty, idx + 1 = icon index).
+const ICON_HASH_BLOB: String = #"0000001h000900000I1U0000002300002m000000000000390037001[00060@1e0000000W00002^1728002b0]00001A0U00000h1o0:000000071C0j3:082e00000=0i1]112a2o3?0B0?311=2P2S002X2`2f00000000000000000J0n1M000000100000001<2M000000000\1n001_000000002G2<2Q0o0E2I0_0^1>1g1`2?000000000b2h000000000D1G0[000000000>0K0H0a2Z00000000000000000000001S000000000R2W00002j1i0P0X0000002@2R350500001\2_00001O00000g1N000000000N2=3;001E000Z2600000000000000000`000000000000001R2L000000002A2V000000002O00001m0021000l1K3@0000001c002500000000131T0k121X0S1b2:0000001F0G161l012;00000000002K002n001d0000000000001a2200000036240000002D001H1L000000000000331f0000001V0M00002U00000L340000003>0014002g001W02272i1Z0000001J2c3<00000000001^002F002E00000O0A1;0c000<0000001P0C00000000002Y00000015290000001k00001I000000003=1@0000001D000000000000030000002N002T2d3000380000000000000;00000000000000000000000000000000001B00040F1Y0V2000002B2J000e00000000000000000000000019000d2C00000000000000000m1?0T2]00002H2l00002\002k000f00000Q18001Q0Y000000000000000000001j000000000000001:2>2[00000032"#
 
-const ICON_CAT_IDS: Slice[U8] = [
-	0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-	0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
-	1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 2u8, 2u8, 2u8, 2u8, 2u8,
-	2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8,
-	2u8, 2u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8,
-	3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8,
-	4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 5u8, 5u8, 5u8,
-	5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8,
-	5u8, 5u8, 5u8, 5u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8,
-	6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
-	7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
-]
+@Inline
+@NoGC
+fun Dec6(bs: Slice[U8], off: I64) -> I64 {
+	(bs[off] - 48u8) as I64
+}
 
-const ICON_PATHS: Slice[String] = [
-	"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19 12h2 M3 12h2 M12 3v2 M12 19v2 M17.5 6.5l1.4-1.4 M5.1 18.9l1.4-1.4 M6.5 6.5L5.1 5.1 M18.9 18.9l-1.4-1.4",
-	"M12 2v10 M18.4 6.6a9 9 0 1 1-12.8 0",
-	"M6 6h12v12H6z M9 9h6v6H9z M9 2v4 M15 2v4 M9 18v4 M15 18v4 M2 9h4 M2 15h4 M18 9h4 M18 15h4",
-	"M4 8h16v8H4z M8 16v3 M12 16v3 M16 16v3 M8 12h2 M12 12h4",
-	"M4 17l6-6-6-6 M12 19h8",
-	"M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4",
-	"M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M10 21h4",
-	"M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18 M10 21h4 M3 3l18 18",
-	"M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14 M10 11v6 M14 11v6",
-	"M21 12a9 9 0 1 1-2.6-6.4L21 8 M21 3v5h-5",
-	"M4 12a8 8 0 0 1 13.7-5.7L20 8 M20 3v5h-5 M20 12a8 8 0 0 1-13.7 5.7L4 16 M4 21v-5h5",
-	"M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4",
-	"M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
-	"M2 7h17v10H2z M22 10v4 M6 11v2 M10 11v2",
-	"M2 9a15 15 0 0 1 20 0 M5 13a10 10 0 0 1 14 0 M9 17a5 5 0 0 1 6 0 M12 20h0",
-	"M6 7l12 10-6 5V2l6 5L6 17",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2",
-	"M20 6L9 17l-5-5",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8 12l3 3 5-5",
-	"M18 6L6 18 M6 6l12 12",
-	"M12 5v14 M5 12h14",
-	"M5 12h14",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11v5 M12 8h0",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v6 M12 16h0",
-	"M12 3L2 20h20L12 3z M12 9v4 M12 17h0",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4 M12 17h0",
-	"M3 11l9-8 9 8 M5 10v10h14V10 M9 20v-6h6v6",
-	"M3 6h18 M3 12h18 M3 18h18",
-	"M12 19V5 M5 12l7-7 7 7",
-	"M12 5v14 M5 12l7 7 7-7",
-	"M19 12H5 M12 19l-7-7 7-7",
-	"M5 12h14 M12 5l7 7-7 7",
-	"M18 15l-6-6-6 6",
-	"M6 9l6 6 6-6",
-	"M15 18l-6-6 6-6",
-	"M9 18l6-6-6-6",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M16 8l-2 6-6 2 2-6 6-2z",
-	"M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z M9 3v15 M15 6v15",
-	"M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z M12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
-	"M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3",
-	"M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3 M11 8v6 M8 11h6",
-	"M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3 M8 11h6",
-	"M18 13v6H5V6h6 M15 3h6v6 M10 14L21 3",
-	"M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
-	"M15 3h4v18h-4 M10 17l5-5-5-5 M15 12H3",
-	"M9 21H5V3h4 M16 17l5-5-5-5 M21 12H9",
-	"M3 4h18l-7 8v6l-4 2v-8L3 4z",
-	"M7 4v16 M3 8l4-4 4 4 M17 20V4 M13 16l4 4 4-4",
-	"M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z",
-	"M8 6h13 M8 12h13 M8 18h13 M3 6h1 M3 12h1 M3 18h1",
-	"M12 2L2 7l10 5 10-5-10-5z M2 17l10 5 10-5 M2 12l10 5 10-5",
-	"M3 4h18v16H3z M9 4v16",
-	"M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3z M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
-	"M3 4h18v16H3z M3 10h18 M3 15h18 M9 4v16 M15 4v16",
-	"M3 20h18 M6 20v-8h3v8 M11 20V6h3v14 M16 20v-5h3v5",
-	"M3 3v18h18 M6 15l4-4 4 3 6-7",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 3v9h9",
-	"M22 7l-8.5 8.5-5-5L2 17 M16 7h6v6",
-	"M22 17l-8.5-8.5-5 5L2 7 M16 17h6v-6",
-	"M22 12h-4l-3 9L9 3l-3 9H2",
-	"M4 9h16 M4 15h16 M10 3L8 21 M16 3l-2 18",
-	"M19 5L5 19 M7 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
-	"M18 4H6l6 8-6 8h12",
-	"M4 3h11l5 5v13H4z M14 3v6h6 M8 14h8 M8 17h8",
-	"M8 4H6v6l-2 2 2 2v6h2 M16 4h2v6l2 2-2 2v6h-2",
-	"M6 4h4v6H6z M14 14h4v6h-4z M15 4v6 M7 14v6",
-	"M3 4h18l-6 7v7l-6 2v-9L3 4z",
-	"M3 3v18h18 M7 14h1 M11 9h1 M15 13h1 M18 6h1",
-	"M4 17a8 8 0 1 1 16 0 M12 17l4-6",
-	"M3 5h18v14H3z M7 14v-4 M12 14V8 M17 14v-2",
-	"M6 3v12 M18 9a9 9 0 0 1-9 9 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
-	"M16 3h5v5 M8 3H3v5 M12 22v-8l-7-7 M12 14l7-7",
-	"M3 4h18v4H3z M5 8v12h14V8 M10 12h4",
-	"M21 15v4H3v-4 M7 10l5 5 5-5 M12 15V3",
-	"M21 15v4H3v-4 M17 8l-5-5-5 5 M12 3v12",
-	"M4 4h16v6 M12 20V9 M8 16l4 4 4-4",
-	"M4 14v6h16v-6 M12 4v11 M8 8l4-4 4 4",
-	"M3 13h18v7H3z M3 13l3-8h12l3 8 M7 17h1 M11 17h1",
-	"M3 4h18v7H3z M3 13h18v7H3z M7 7h1 M7 16h1 M11 7h6 M11 16h6",
-	"M18 19H7a5 5 0 0 1-1-9.9A6 6 0 0 1 17.5 8 4.5 4.5 0 0 1 18 19z",
-	"M18 19H7a5 5 0 0 1-1-9.9 M3 3l18 18",
-	"M18 17h1a4 4 0 0 0-1-7.9A6 6 0 0 0 6.5 8 4 4 0 0 0 6 16 M12 12v8 M9 15l3-3 3 3",
-	"M18 17h1a4 4 0 0 0-1-7.9A6 6 0 0 0 6.5 8 4 4 0 0 0 6 16 M12 20v-8 M9 17l3 3 3-3",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3 12h18 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18",
-	"M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4",
-	"M3 13h18v7H3z M7 16h1 M11 16h1 M12 13V8 M8 6a6 6 0 0 1 8 0",
-	"M4 8l4-4 4 4 M20 16l-4 4-4-4 M8 4v10 M16 20V10",
-	"M18 16a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M6 16a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M12 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M12 8v5 M6 16l6-3 M18 16l-6-3",
-	"M12 2l9 5v10l-9 5-9-5V7l9-5z M12 22V12 M21 7l-9 5-9-5",
-	"M4 4h6v6H4z M14 4h6v6h-6z M9 14h6v6H9z M10 7h4 M7 10l3 4 M17 10l-3 4",
-	"M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z M12 12a3 3 0 1 0 0-6",
-	"M3 12h6 M15 6h6 M15 12h6 M15 18h6 M9 12l6-6 M9 12l6 6",
-	"M4 5h5v14H4z M15 5h5v14h-5z M9 12h6 M13 9l2 3-2 3",
-	"M4 6h16v4H4z M4 14h16v4H4z M8 8h1 M8 16h1",
-	"M3 7h4v10H3z M10 7h4v10h-4z M17 7h4v10h-4z",
-	"M3 6h12 M12 3l3 3-3 3 M3 12h18 M18 9l3 3-3 3 M3 18h9",
-	"M13 2L4 14h7l-1 8 10-12h-7l0-8z",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 6v6l4 2",
-	"M3 12h4l2-6 4 12 2-6h6",
-	"M9 3v5 M15 3v5 M6 8h12v4a6 6 0 0 1-12 0V8z M12 18v3",
-	"M4 20v-4 M9 20v-8 M14 20v-12 M19 20V4",
-	"M4 11a9 9 0 0 1 9 9 M4 4a16 16 0 0 1 16 16 M5 19h1",
-	"M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9a9 9 0 0 1-9 9",
-	"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M3 12h6 M15 12h6",
-	"M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z",
-	"M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z M9 12l2 2 4-4",
-	"M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z M12 8v4 M12 15h0",
-	"M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z M3 3l18 18",
-	"M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2",
-	"M5 11h14v10H5z M8 11V7a4 4 0 0 1 7.7-1.5 M12 15v2",
-	"M8 19a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M12 10l8-8 M17 5l3 3",
-	"M12 3a7 7 0 0 0-7 7v4 M12 3a7 7 0 0 1 7 7v2 M9 10a3 3 0 0 1 6 0v6 M12 10v9",
-	"M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
-	"M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M3 3l18 18",
-	"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0",
-	"M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21a7 7 0 0 1 14 0 M16 11a3 3 0 1 0 0-6 M19 21a5 5 0 0 0-3-4.6",
-	"M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21a7 7 0 0 1 14 0 M16 11l2 2 4-4",
-	"M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21a7 7 0 0 1 14 0 M17 8l5 5 M22 8l-5 5",
-	"M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4l3-3z M9 12l2 2 4-4",
-	"M4 3h16v14H4z M8 7h8 M8 11h5 M15 17v5l2-1.5 2 1.5v-5",
-	"M5 3h14v18H5z M9 7h6 M9 11h6 M9 15l2 2 4-4",
-	"M3 5h18v14H3z M3 10h18 M3 14h18 M9 5v5 M15 10v4 M9 14v5",
-	"M8 6a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V6z M3 10h5 M16 10h5 M4 16l4-2 M20 16l-4-2",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M5.6 5.6l12.8 12.8",
-	"M3 7V3h4 M17 3h4v4 M21 17v4h-4 M7 21H3v-4 M7 12h10",
-	"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h3v3h-3z M18 18h3v3h-3z",
-	"M12 2l9 5v10l-9 5-9-5V7l9-5z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
-	"M3 4h18v16H3z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M15 12h3 M6 19v2 M18 19v2",
-	"M12 3a7 7 0 0 0-7 7c0 3 2 5 3 6v4h8v-4c1-1 3-3 3-6a7 7 0 0 0-7-7z M9 11h1 M14 11h1",
-	"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M12 12l6-6",
-	"M2 20h20V9l-6 4V9l-6 4V4H2v16z M6 16h2 M12 16h2 M18 16h1",
-	"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2",
-	"M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5 2.5-2.5z",
-	"M14 4l6 6-2 2-6-6 2-2z M12 8L4 16l4 4 8-8",
-	"M13 2L4 14h6l-1 8 10-12h-6l0-8z",
-	"M10 4a2 2 0 1 1 4 0v9a4 4 0 1 1-4 0V4z M12 10v6",
-	"M12 2l6 8a6 6 0 1 1-12 0l6-8z",
-	"M12 2s6 5 6 11a6 6 0 1 1-12 0c0-3 2-5 3-7 0 2 2 2 2 0l1-4z",
-	"M3 8h11a3 3 0 1 0-3-3 M3 12h15a3 3 0 1 1-3 3 M3 16h7a2 2 0 1 1-2 2",
-	"M12 12a2 2 0 1 0 0-4 M12 12c0-5 4-8 6-6s-1 6-6 6z M12 12c5 0 8 4 6 6s-6-1-6-6z M12 12c0 5-4 8-6 6s1-6 6-6z",
-	"M2 12h20 M8 8h8v8H8z M12 8V4 M7 4h10",
-	"M3 8h10v8H3z M13 12h5v8h-5z M18 16h3",
-	"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M7 7a7 7 0 0 0 0 10 M17 7a7 7 0 0 1 0 10 M4 4a11 11 0 0 0 0 16 M20 4a11 11 0 0 1 0 16",
-	"M4 3h16v18H4z M7 7h10v4H7z M7 14h2 M11 14h2 M15 14h2 M7 18h10",
-	"M5 8h14v11H5z M12 3v5 M9 13h1 M14 13h1 M9 16h6 M2 12h3 M19 12h3",
-	"M4 20h10 M6 20l4-8 6-4 4 2 M16 8l2-4",
-	"M2 6h12v11H2z M14 10h5l3 4v3h-8 M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M18 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
-	"M2 20V8l10-5 10 5v12H2z M6 20v-8h12v8 M6 15h12",
-	"M12 2l9 5v10l-9 5-9-5V7l9-5z M3 7l9 5 9-5 M12 12v10",
-	"M3 5v14 M6 5v14 M9 5v14 M13 5v14 M16 5v14 M19 5v14 M21 5v14",
-	"M12 3v18 M5 7h14 M3 13l3-6 3 6a3 3 0 0 1-6 0z M15 13l3-6 3 6a3 3 0 0 1-6 0z M8 21h8",
-	"M12 2v20 M2 12h20 M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
-	"M2 7h16v10H2z M21 10v4 M10 9l-2 3h4l-2 3",
-	"M4 14l2-8h12l2 8H4z M8 6l-1 8 M16 6l1 8 M12 6v8 M12 14v5 M8 19h8",
-	"M7 7h10v10H7z M9 2v5 M15 2v5 M9 17v5 M15 17v5 M2 9h5 M2 15h5 M17 9h5 M17 15h5",
-	"M12 20a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M12 9v4l2 2 M4 4l3 3 M20 4l-3 3",
-	"M6 4l14 8-14 8V4z",
-	"M6 4h4v16H6z M14 4h4v16h-4z",
-	"M5 5h14v14H5z",
-	"M19 20L9 12l10-8v16z M5 19V5",
-	"M5 4l10 8-10 8V4z M19 5v14",
-	"M11 19l-9-7 9-7v14z M22 19l-9-7 9-7v14z",
-	"M13 19l9-7-9-7v14z M2 19l9-7-9-7v14z",
-	"M11 5L6 9H2v6h4l5 4V5z M15.5 8.5a5 5 0 0 1 0 7 M18.5 5.5a9 9 0 0 1 0 13",
-	"M11 5L6 9H2v6h4l5 4V5z M16 9l6 6 M22 9l-6 6",
-	"M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3z M5 11a7 7 0 0 0 14 0 M12 18v4 M8 22h8",
-	"M12 2a3 3 0 0 1 3 3v5 M9 12a3 3 0 0 0 5.5 1.7 M5 11a7 7 0 0 0 11.9 5 M3 3l18 18",
-	"M3 7h4l2-3h6l2 3h4v13H3z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
-	"M3 6h13v12H3z M16 10l5-3v10l-5-3v-4z",
-	"M3 6h10 M16 10l5-3v10l-5-3 M3 18h13v-4 M3 3l18 18",
-	"M3 4h18v16H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z M21 15l-5-5L5 20",
-	"M3 4h18v16H3z M7 4v16 M17 4v16 M3 9h4 M3 15h4 M17 9h4 M17 15h4",
-	"M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
-	"M3 14v-3a9 9 0 0 1 18 0v3 M3 14h4v6H3z M17 14h4v6h-4z",
-	"M3 9h18v11H3z M6 9l12-5 M8 14a2 2 0 1 0 0 4 M14 14h4 M14 17h4",
-	"M3 7h18v12H3z M8 3l4 4 4-4",
-	"M5 3h14v18H5z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 6h0",
-	"M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3",
-	"M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5",
-	"M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7",
-	"M4 14h6v6 M20 10h-6V4 M14 10l7-7 M3 21l7-7",
-	"M2 16a6 6 0 0 1 6 6 M2 12a10 10 0 0 1 10 10 M2 8V5h20v14h-6",
-	"M6 2h9l5 5v15H6z M14 2v6h6",
-	"M6 2h9l5 5v15H6z M14 2v6h6 M9 13h6 M9 17h6",
-	"M6 2h9l5 5v15H6z M14 2v6h6 M9 15c1-4 3-4 2 0s4 1 3-2",
-	"M6 2h9l5 5v15H6z M14 2v6h6 M10 13l-2 2 2 2 M14 13l2 2-2 2",
-	"M3 5h6l2 2h10v13H3z",
-	"M3 19V5h6l2 2h9v4 M3 19l3-8h15l-3 8H3z",
-	"M3 5h6l2 2h10v13H3z M12 11v6 M9 14h6",
-	"M8 4h8v3H8z M6 5H4v16h16V5h-2 M9 12h6 M9 16h4",
-	"M9 9h11v12H9z M5 15H4V3h12v1",
-	"M12 20h9 M16.5 3.5l4 4L7 21H3v-4L16.5 3.5z",
-	"M5 3h11l4 4v14H5z M8 3v5h7V3 M8 21v-7h8v7",
-	"M6 9V3h12v6 M6 18H4v-7h16v7h-2 M6 14h12v7H6z",
-	"M3 5h18v14H3z M3 6l9 7 9-7",
-	"M3 13h5l2 3h4l2-3h5 M5 5h14l2 8v6H3v-6l2-8z",
-	"M22 2L11 13 M22 2l-7 20-4-9-9-4 20-7z",
-	"M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4",
-	"M6 3h12v18l-6-4-6 4V3z",
-	"M3 12V3h9l9 9-9 9-9-9z M7.5 7.5h1",
-	"M21 11.5l-8.5 8.5a5 5 0 0 1-7-7L14 4.5a3 3 0 0 1 4.2 4.2L9.7 17.2a1 1 0 0 1-1.4-1.4L16 8",
-	"M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4V4z M20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6V4z",
-	"M3 7h18v13H3z M8 7V4h8v3 M3 12h18",
-	"M5 2h14v20H5z M8 6h8v3H8z M8 13h1 M12 13h1 M16 13h1 M8 17h1 M12 17h1 M16 17h1",
-	"M2 5h20v14H2z M2 10h20 M6 15h4",
-	"M12 2v20 M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6",
-	"M5 2h14v20l-2-2-2 2-3-2-3 2-2-2-2 2V2z M9 7h6 M9 11h6 M9 15h4",
-	"M3 3h18v18H3z M8 12l3 3 5-5",
-]
+@Inline
+@NoGC
+fun Dec12(bs: Slice[U8], off: I64) -> I64 {
+	(((bs[off] - 48u8) as I64) << 6) | ((bs[off + 1] - 48u8) as I64)
+}
+
+@Inline
+@NoGC
+fun Dec18(bs: Slice[U8], off: I64) -> I64 {
+	(((bs[off] - 48u8) as I64) << 12) | (((bs[off + 1] - 48u8) as I64) << 6) | ((bs[off + 2] - 48u8) as I64)
+}
+
+@Inline
+@NoGC
+fun CatalogNameAt(idx: I64) -> String {
+	let mb = ICON_META_BLOB.Bytes()
+	let m = idx * 8
+	let off = Dec12(mb, m)
+	let ln = Dec6(mb, m + 2)
+	ICON_NAMES_BLOB.Slice(off, off + ln)
+}
+
+@Inline
+@NoGC
+fun CatalogPathAt(idx: I64) -> String {
+	let mb = ICON_META_BLOB.Bytes()
+	let m = idx * 8
+	let off = Dec18(mb, m + 3)
+	let ln = Dec12(mb, m + 6)
+	ICON_PATHS_BLOB.Slice(off, off + ln)
+}
+
+@Inline
+@NoGC
+fun CatalogCatIdAt(idx: I64) -> I64 {
+	idx / ICON_PER_CATEGORY
+}
+
+@Inline
+@NoGC
+fun CatIndex(cat: IconCategory) -> I64 {
+	match cat {
+		.System => 0
+		.Navigation => 1
+		.Data => 2
+		.Server => 3
+		.Security => 4
+		.Industrial => 5
+		.Media => 6
+		.Office => 7
+	}
+}
+
+@NoGC
+fun CatalogFindIndex(name: String) -> I64 {
+	let nb = name.Bytes()
+	let n = nb.Len()
+	if n <= 0 || n > 16 {
+		return -1
+	}
+	var h: U32 = 2166136261u32
+	var i: I64 = 0
+	for i < n {
+		h = (h ^ (nb[i] as U32)) * 16777619u32
+		i += 1
+	}
+	let hb = ICON_HASH_BLOB.Bytes()
+	let mb = ICON_META_BLOB.Bytes()
+	let names = ICON_NAMES_BLOB.Bytes()
+	var slot = (h as I64) & ICON_HASH_MASK
+	for {
+		let entry = Dec12(hb, slot * 2)
+		if entry == 0 {
+			return -1
+		}
+		let idx = entry - 1
+		let m = idx * 8
+		let clen = Dec6(mb, m + 2)
+		if clen == n {
+			let coff = Dec12(mb, m)
+			var k: I64 = 0
+			var eq = true
+			for k < n {
+				if names[coff + k] != nb[k] {
+					eq = false
+					break
+				}
+				k += 1
+			}
+			if eq {
+				return idx
+			}
+		}
+		slot = slot + 1 & ICON_HASH_MASK
+	}
+	-1
+}
