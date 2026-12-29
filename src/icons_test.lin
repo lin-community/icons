@@ -1,61 +1,345 @@
 @file:When(BuildTarget.IS_TEST)
 
+import draw2d
 import std.strings
 import std.testing
+
+fun RenderViaProvider[P](p: P, name: String, size: I64, color: String, stroke: F64) -> ?String where P: IconProvider {
+	if !p.HasIcon(name) {
+		return .None
+	}
+	p.ToSvg(name, size, color, stroke)
+}
 
 @Test
 fun TestCatalogCoverageCategoriesAndUniqueness(t: ^testing.Test) {
 	t.Assert(ICON_COUNT >= 208, "must ship at least 208 compiled icons")
-	let cats: List[IconCategory] = [
-		.System, .Navigation, .Data, .Server, .Security, .Industrial, .Media, .Office,
-	]
+	let cats = AllCategories()
+	t.Equal(cats.Len(), 8)
+
 	var total: I64 = 0
 	var ci: I64 = 0
 	for ci < cats.Len() {
 		let list = ListByCategory(cats[ci])
+		t.Equal(list.Len(), CategoryCount(cats[ci]))
 		t.Assert(list.Len() >= 26, "every category must have >= 26 icons")
 		total += list.Len()
 		ci += 1
 	}
 	t.Equal(total, ICON_COUNT)
 
-	let set = DefaultIconSet.New()
-	t.Assert(set.HasIcon("shield-check"), "security icon present")
-	t.Assert(set.HasIcon("database"), "data icon present")
-	t.Assert(set.HasIcon("server"), "server icon present")
-	t.Assert(set.HasIcon("factory"), "industrial icon present")
-	t.Assert(!set.HasIcon("no-such-icon-xyz"), "unknown icon returns false")
+	// Verify 100% name uniqueness, non-empty valid kebab names, and non-empty path data.
+	let all = ListAll()
+	t.Equal(all.Len(), ICON_COUNT)
+	let seen: Map[String, Bool] = [:]
+	var i: I64 = 0
+	for i < all.Len() {
+		let name = all[i]
+		t.Assert(name.Len() > 0, "icon name must not be empty")
+		t.Assert(!seen.Has(name), "duplicate icon name detected: " + name)
+		seen.Set(name, true)
+		let ic = match GetIcon(name) {
+			.Some(v) => v
+			.None => {
+				t.Fail("GetIcon missed listed icon: " + name)
+				return
+			}
+		}
+		t.Equal(ic.name, name)
+		t.Assert(ic.pathData.Len() >= 4, "icon pathData too short for: " + name)
+		t.Assert(
+			ic.pathData.StartsWith("M") || ic.pathData.StartsWith("m"),
+			"icon pathData must start with M/m: " + name,
+		)
+		i += 1
+	}
 }
 
 @Test
-fun TestInlineSvgEscapingAndDraw2dRaster(t: ^testing.Test) {
+fun TestAllEightCategoriesLookupAndSearch(t: ^testing.Test) {
+	let expected: List[String] = [
+		"settings", "home", "database", "server", "shield-check", "factory", "play", "file-pdf",
+	]
+	let expectedCats = AllCategories()
+	var i: I64 = 0
+	for i < expected.Len() {
+		let ic = match GetIcon(expected[i]) {
+			.Some(v) => v
+			.None => {
+				t.Fail("missing icon: " + expected[i])
+				return
+			}
+		}
+		t.Equal(ic.category.Name(), expectedCats[i].Name())
+		t.Assert(FindIconIndex(expected[i]) >= 0)
+		i += 1
+	}
+
+	// Case-insensitive search by name and category.
+	let shieldHits = SearchIcons("SHIELD")
+	t.Assert(shieldHits.Len() >= 4, "expected >= 4 shield icons")
+	let secHits = SearchIcons("security")
+	t.Assert(secHits.Len() >= 26, "searching by category name returns category icons")
+	t.Equal(SearchIcons("").Len(), 0)
+	t.Equal(SearchIcons("   ").Len(), 0)
+	t.Equal(SearchIcons("nonexistent-icon-zzz").Len(), 0)
+}
+
+@Test
+fun TestIconProviderTraitDispatch(t: ^testing.Test) {
 	let set = DefaultIconSet.New()
-	let svgStr = match set.ToSvg("check", 32, #"" onclick="alert(1)"#, 2.0) {
+	t.Assert(set.HasIcon("cpu"))
+	t.Assert(!set.HasIcon("unknown-xyz"))
+	match set.PathData("cpu") {
+		.Some(d) => t.Assert(d.Len() > 0)
+		.None => t.Fail("expected PathData for cpu")
+	}
+	t.Assert(set.PathData("unknown-xyz").IsNone())
+	match RenderViaProvider(set, "check", 28, "#10b981", 2.0) {
+		.Some(svg) => {
+			t.Assert(svg.Contains(#"width="28""#))
+			t.Assert(svg.Contains(##"stroke="#10b981""##))
+		}
+		.None => t.Fail("expected generic IconProvider dispatch to succeed")
+	}
+	t.Assert(RenderViaProvider(set, "unknown-xyz", 24, "#000", 2.0).IsNone())
+}
+
+@Test
+fun TestInlineSvgClampingAndStrokeRounding(t: ^testing.Test) {
+	// Size <= 0 defaults to 24; size > MAX_ICON_SVG_SIZE clamps to 1024; empty color -> currentColor.
+	let sDefault = match RenderSvg("check", 0, "", 0.0) {
 		.Some(s) => s
 		.None => {
-			t.Fail("ToSvg failed for check")
+			t.Fail("RenderSvg failed")
 			return
 		}
 	}
-	t.Assert(svgStr.StartsWith("<svg "), "valid svg start")
-	t.Assert(svgStr.Contains(#"width="32""#), "custom size emitted")
-	t.Assert(!svgStr.Contains("onclick=\"alert"), "attribute injection must be escaped")
-	t.Assert(svgStr.Contains("&quot;"), "quotes must be escaped")
+	t.Assert(sDefault.Contains(#"width="24" height="24""#))
+	t.Assert(sDefault.Contains(#"stroke="currentColor""#))
+	t.Assert(sDefault.Contains(#"stroke-width="1.5""#))
 
-	match RenderIconRgba("settings", 32, 0x00000000u32, 0x22D3EEFFu32, 2.0) {
-		.Some(buf) => {
-			t.Equal(buf.Len(), 32 * 32)
-			var painted: I64 = 0
-			var i: I64 = 0
-			for i < buf.Len() {
-				if buf[i] != 0u32 {
-					painted += 1
-				}
-				i += 1
-			}
-			t.Assert(painted > 20, "rasterized icon must draw visible pixels")
+	let sMax = match RenderSvg("check", 99999, "#fff", 99.0) {
+		.Some(s) => s
+		.None => {
+			t.Fail("RenderSvg failed")
+			return
 		}
-		.None => t.Fail("RenderIconRgba failed for settings")
 	}
-	t.Assert(RenderIconRgba("missing", 24, 0u32, 0xFFFFFFFFu32, 2.0).IsNone(), "missing icon returns None")
+	t.Assert(sMax.Contains(#"width="1024" height="1024""#))
+	t.Assert(sMax.Contains(#"stroke-width="8""#))
+
+	// Regression check: 1.96 rounds cleanly to "2", never "1.10".
+	let sRound = match RenderSvg("check", 24, "#000", 1.96) {
+		.Some(s) => s
+		.None => {
+			t.Fail("RenderSvg failed")
+			return
+		}
+	}
+	t.Assert(sRound.Contains(#"stroke-width="2""#), "1.96 must round to 2, not 1.10")
+	t.Assert(!sRound.Contains("1.10"))
+}
+
+@Test
+fun TestInlineSvgAccessibilityModes(t: ^testing.Test) {
+	// 1. Decorative (default): aria-hidden="true", focusable="false", no role="img"
+	let deco = match RenderSvgWithOptions("bell", SvgRenderOptions.Default()) {
+		.Some(s) => s
+		.None => {
+			t.Fail("decorative render failed")
+			return
+		}
+	}
+	t.Assert(deco.Contains(#"aria-hidden="true""#))
+	t.Assert(deco.Contains(#"focusable="false""#))
+	t.Assert(!deco.Contains(#"role="img""#))
+
+	// 2. Semantic aria-label: role="img" aria-label="..." without aria-hidden
+	let labeled = match RenderSvgWithOptions("bell", SvgRenderOptions{
+		size: 32
+		color: "#0ea5e9"
+		strokeWidth: 2.2
+		ariaLabel: "Notifications"
+		className: "icon icon-bell"
+		focusable: true
+	}) {
+		.Some(s) => s
+		.None => {
+			t.Fail("labeled render failed")
+			return
+		}
+	}
+	t.Assert(labeled.Contains(#"role="img" aria-label="Notifications""#))
+	t.Assert(labeled.Contains(#"class="icon icon-bell""#))
+	t.Assert(!labeled.Contains("aria-hidden"))
+	t.Assert(!labeled.Contains(#"focusable="false""#))
+
+	// 3. Semantic <title>: role="img" and <title>...</title>
+	let titled = match RenderSvgWithOptions("lock", SvgRenderOptions{ title: "Encrypted Vault" }) {
+		.Some(s) => s
+		.None => {
+			t.Fail("titled render failed")
+			return
+		}
+	}
+	t.Assert(titled.Contains(#"role="img""#))
+	t.Assert(titled.Contains("<title>Encrypted Vault</title>"))
+	t.Assert(!titled.Contains("aria-hidden"))
+}
+
+@Test
+fun TestXmlAttributeAndTextEscapingXssDefense(t: ^testing.Test) {
+	let escaped = EscapeSvgAttr(#"<script>alert("x" & 'y')</script>"#)
+	t.Equal(escaped, "&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39;)&lt;/script&gt;")
+
+	let xssSvg = match RenderSvgWithOptions("check", SvgRenderOptions{
+		size: 32
+		color: #"" onclick="alert(1)"#
+		ariaLabel: #"" onload="steal()"#
+		title: "</title><script>evil()</script><title>"
+		className: "' onmouseover='x()"
+	}) {
+		.Some(s) => s
+		.None => {
+			t.Fail("RenderSvgWithOptions failed")
+			return
+		}
+	}
+	t.Assert(!xssSvg.Contains(#"onclick="alert"#), "color attr injection must be escaped")
+	t.Assert(!xssSvg.Contains(#"onload="steal"#), "aria-label injection must be escaped")
+	t.Assert(!xssSvg.Contains("<script>"), "title script injection must be escaped")
+	t.Assert(!xssSvg.Contains("onmouseover='"), "class single-quote injection must be escaped")
+	t.Assert(xssSvg.Contains("&quot;"))
+	t.Assert(xssSvg.Contains("&#39;"))
+	t.Assert(xssSvg.Contains("&lt;script&gt;"))
+}
+
+@Test
+fun TestSpriteSheetAndUseRendering(t: ^testing.Test) {
+	// Deduplicates repeated icons and preserves deterministic first-seen order.
+	let sprite = match RenderSprite(["check", "shield-check", "check", "database"], "app-") {
+		.Some(s) => s
+		.None => {
+			t.Fail("RenderSprite failed")
+			return
+		}
+	}
+	t.Assert(sprite.StartsWith(#"<svg xmlns="http://www.w3.org/2000/svg" style="display:none""#))
+	t.Assert(sprite.Contains(#"<symbol id="app-check""#))
+	t.Assert(sprite.Contains(#"<symbol id="app-shield-check""#))
+	t.Assert(sprite.Contains(#"<symbol id="app-database""#))
+
+	// Adversarial prefix is sanitized to safe ID chars.
+	let safeSprite = match RenderSprite(["check"], #"evil" onclick="x/"#) {
+		.Some(s) => s
+		.None => {
+			t.Fail("RenderSprite with dirty prefix failed")
+			return
+		}
+	}
+	t.Assert(!safeSprite.Contains("onclick=\""))
+	t.Assert(!safeSprite.Contains("<script"))
+
+	// RenderSpriteUse emits matching <use href="#..."/> with a11y.
+	let useSvg = match RenderSpriteUse("shield-check", "app-", SvgRenderOptions{
+		size: 20
+		color: "#16a34a"
+		ariaLabel: "Verified"
+		title: "Security OK"
+	}) {
+		.Some(s) => s
+		.None => {
+			t.Fail("RenderSpriteUse failed")
+			return
+		}
+	}
+	t.Assert(useSvg.Contains(##"<use href="#app-shield-check"/>"##))
+	t.Assert(useSvg.Contains(#"role="img" aria-label="Verified""#))
+	t.Assert(useSvg.Contains("<title>Security OK</title>"))
+}
+
+@Test
+fun TestUnknownIconFailClosedAcrossAllApis(t: ^testing.Test) {
+	let bad = "does-not-exist-999"
+	t.Equal(FindIconIndex(bad), -1)
+	t.Assert(GetIcon(bad).IsNone())
+	t.Assert(RenderSvg(bad, 24, "#000", 2.0).IsNone())
+	t.Assert(RenderSvgWithOptions(bad, SvgRenderOptions.Default()).IsNone())
+	t.Assert(RenderSprite([], "icon-").IsNone(), "empty sprite list must fail closed")
+	t.Assert(RenderSprite(["check", bad], "icon-").IsNone(), "unknown icon in sprite must fail closed")
+	t.Assert(RenderSpriteUse(bad, "icon-", SvgRenderOptions.Default()).IsNone())
+	t.Assert(RenderIconRgba(bad, 24, 0u32, 0xFFFFFFFFu32, 2.0).IsNone())
+
+	var surf = draw2d.CanvasRgba.NewFilled(32, 32, 0u32)
+	t.Assert(!RenderIconToSurface(bad, var surf, 0, 0, 24, 0xFFFFFFFFu32, 2.0))
+}
+
+@Test
+fun TestDraw2dRasterizationAndBoundsGuards(t: ^testing.Test) {
+	// Bounds guards fail closed.
+	t.Assert(RenderIconRgba("settings", 0, 0u32, 0xFFFFFFFFu32, 2.0).IsNone())
+	t.Assert(RenderIconRgba("settings", -16, 0u32, 0xFFFFFFFFu32, 2.0).IsNone())
+	t.Assert(RenderIconRgba("settings", MAX_ICON_RASTER_SIZE + 1, 0u32, 0xFFFFFFFFu32, 2.0).IsNone())
+
+	var smallSurf = draw2d.CanvasRgba.NewFilled(32, 32, 0u32)
+	t.Assert(!RenderIconToSurface("settings", var smallSurf, 0, 0, 0, 0xFFFFFFFFu32, 2.0))
+	t.Assert(!RenderIconToSurface("settings", var smallSurf, 0, 0, MAX_ICON_RASTER_SIZE + 1, 0xFFFFFFFFu32, 2.0))
+
+	// Valid rasterization across icons containing lines, arcs, and Bezier curves.
+	let sample: List[String] = ["settings", "cloud", "shield-check", "database", "wifi", "play"]
+	var si: I64 = 0
+	for si < sample.Len() {
+		match RenderIconRgba(sample[si], 32, 0x00000000u32, 0x22D3EEFFu32, 2.0) {
+			.Some(buf) => {
+				t.Equal(buf.Len(), 32 * 32)
+				var painted: I64 = 0
+				var i: I64 = 0
+				for i < buf.Len() {
+					if buf[i] != 0u32 {
+						painted += 1
+					}
+					i += 1
+				}
+				t.Assert(painted > 15, "rasterized icon must paint visible pixels: " + sample[si])
+			}
+			.None => t.Fail("RenderIconRgba failed for " + sample[si])
+		}
+		si += 1
+	}
+}
+
+@Test
+fun TestRenderIconToSurfaceOffsetPlacement(t: ^testing.Test) {
+	var surf = draw2d.CanvasRgba.NewFilled(64, 64, 0x000000FFu32)
+	t.Assert(RenderIconToSurface("check", var surf, 32, 32, 24, 0xFFFFFFFFu32, 2.0))
+	let px = surf.Pixels()
+	// Top-left quadrant (0..24, 0..24) must remain untouched background.
+	var topLeftPainted: I64 = 0
+	var y: I64 = 0
+	for y < 24 {
+		var x: I64 = 0
+		for x < 24 {
+			if px[y * 64 + x] != 0x000000FFu32 {
+				topLeftPainted += 1
+			}
+			x += 1
+		}
+		y += 1
+	}
+	t.Equal(topLeftPainted, 0)
+	// Bottom-right quadrant (32..56, 32..56) must contain painted pixels.
+	var botRightPainted: I64 = 0
+	y = 32
+	for y < 56 {
+		var x: I64 = 32
+		for x < 56 {
+			if px[y * 64 + x] != 0x000000FFu32 {
+				botRightPainted += 1
+			}
+			x += 1
+		}
+		y += 1
+	}
+	t.Assert(botRightPainted > 10, "icon strokes must appear in offset destination quadrant")
 }

@@ -1,8 +1,16 @@
-//! `IconProvider` DIP trait, default `.rodata` catalog lookup, safe inline `<svg>`
-//! serialization, raw Path `d` getter, and lightweight `draw2d` RGBA rasterizer.
+//! `IconProvider` DIP trait, default `.rodata` catalog lookup, safe inline `<svg>` &
+//! `<symbol>` sprite serialization with a11y (`aria-label`, `<title>`, `aria-hidden`),
+//! raw Path `d` getter, and lightweight `draw2d` RGBA rasterizer.
 
 import core.math
 import draw2d
+import std.strings
+
+/// Maximum inline SVG dimension in pixels accepted before clamping.
+pub const MAX_ICON_SVG_SIZE: I64 = 1024
+
+/// Maximum rasterization dimension in pixels accepted by `RenderIconRgba` / `RenderIconToSurface`.
+pub const MAX_ICON_RASTER_SIZE: I64 = 512
 
 /// Dependency-inversion contract for icon providers consumed by UI kits and report engines.
 pub trait IconProvider {
@@ -13,6 +21,24 @@ pub trait IconProvider {
 
 /// Default zero-heap `.rodata` provider serving all 208 compiled icons across 8 categories.
 pub struct DefaultIconSet {}
+
+/// Accessibility and styling options for `RenderSvgWithOptions` and `RenderSpriteUse`.
+pub struct SvgRenderOptions {
+	pub size: I64 = 24
+	pub color: String = "currentColor"
+	pub strokeWidth: F64 = 2.0
+	pub ariaLabel: String = ""
+	pub title: String = ""
+	pub className: String = ""
+	pub focusable: Bool = false
+}
+
+def SvgRenderOptions {
+	/// Constructs default accessible SVG render options (`24px`, `currentColor`, `strokeWidth=2.0`).
+	pub fun Default() -> SvgRenderOptions {
+		SvgRenderOptions{}
+	}
+}
 
 fun CatFromId(id: U8) -> IconCategory {
 	match id as I64 {
@@ -25,6 +51,11 @@ fun CatFromId(id: U8) -> IconCategory {
 		6 => .Media
 		_ => .Office
 	}
+}
+
+/// Returns all 8 icon categories in deterministic catalog order.
+pub fun AllCategories() -> List[IconCategory] {
+	[.System, .Navigation, .Data, .Server, .Security, .Industrial, .Media, .Office]
 }
 
 /// Finds an icon's index in the compiled `.rodata` catalog (`-1` if absent).
@@ -66,7 +97,68 @@ pub fun ListByCategory(cat: IconCategory) -> List[String] {
 	out
 }
 
-/// Escapes untrusted XML attribute values (`&`, `<`, `>`, `"`, `'`) to prevent XSS.
+/// Returns the number of compiled icons belonging to `cat`.
+pub fun CategoryCount(cat: IconCategory) -> I64 {
+	let want = cat.Name()
+	var count: I64 = 0
+	var i: I64 = 0
+	for i < ICON_COUNT {
+		if CatFromId(ICON_CAT_IDS[i]).Name() == want {
+			count += 1
+		}
+		i += 1
+	}
+	count
+}
+
+/// Returns all compiled icon names in deterministic catalog order.
+pub fun ListAll() -> List[String] {
+	let out = List[String].WithCapacity(ICON_COUNT)
+	var i: I64 = 0
+	for i < ICON_COUNT {
+		out.Push(ICON_NAMES[i])
+		i += 1
+	}
+	out
+}
+
+fun AsciiLower(s: String) -> String {
+	let bs = s.Bytes()
+	let sb = StringBuilder.WithCapacity(bs.Len())
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b >= b'A' && b <= b'Z' {
+			sb.AppendByte(b + 32u8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Performs a case-insensitive substring search across icon names and category names.
+/// Empty queries return an empty list (fail-closed against unbounded wildcard dumps).
+pub fun SearchIcons(query: String) -> List[IconDef] {
+	let q = AsciiLower(query.Trim())
+	let out: List[IconDef] = []
+	if q.Len() == 0 {
+		return out
+	}
+	var i: I64 = 0
+	for i < ICON_COUNT {
+		let name = ICON_NAMES[i]
+		let cat = CatFromId(ICON_CAT_IDS[i])
+		if name.Contains(q) || cat.Name().Contains(q) {
+			out.Push(IconDef{ name: name; category: cat; pathData: ICON_PATHS[i] })
+		}
+		i += 1
+	}
+	out
+}
+
+/// Escapes untrusted XML attribute & text values (`&`, `<`, `>`, `"`, `'`) to prevent XSS.
 pub fun EscapeSvgAttr(s: String) -> String {
 	let bs = s.Bytes()
 	let sb = StringBuilder.WithCapacity(bs.Len())
@@ -91,16 +183,36 @@ pub fun EscapeSvgAttr(s: String) -> String {
 	sb.Build()
 }
 
+/// Sanitizes an SVG `<symbol>` ID fragment/prefix to safe `[A-Za-z0-9_-]` characters.
+pub fun SanitizeSymbolId(raw: String) -> String {
+	let bs = raw.Bytes()
+	let sb = StringBuilder.WithCapacity(bs.Len())
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		let ok = (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') ||
+			b == b'-' || b == b'_'
+		if ok {
+			sb.AppendByte(b)
+		} else {
+			sb.AppendByte(b'-')
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
 fun FormatStroke(v: F64) -> String {
-	let clamped = if v <= 0.1 {
+	let clamped = if !(v > 0.1) {
 		1.5
 	} else if v > 8.0 {
 		8.0
 	} else {
 		v
 	}
-	let whole = clamped as I64
-	let frac = ((clamped - whole as F64) * 10.0 + 0.5) as I64
+	let tenths = (clamped * 10.0 + 0.5) as I64
+	let whole = tenths / 10
+	let frac = tenths % 10
 	if frac <= 0 {
 		whole.ToString()
 	} else {
@@ -108,19 +220,24 @@ fun FormatStroke(v: F64) -> String {
 	}
 }
 
+fun ClampSvgSize(size: I64) -> I64 {
+	if size <= 0 {
+		24
+	} else if size > MAX_ICON_SVG_SIZE {
+		MAX_ICON_SVG_SIZE
+	} else {
+		size
+	}
+}
+
 /// Builds a safe inline `<svg>` string for `name` with escaped attributes.
+/// Returns `.None` (fail-closed) if `name` is not in the compiled catalog.
 pub fun RenderSvg(name: String, size: I64, color: String, strokeWidth: F64) -> ?String {
 	let icon = match GetIcon(name) {
 		.Some(ic) => ic
 		.None => return .None
 	}
-	let sz = if size <= 0 {
-		24
-	} else if size > 1024 {
-		1024
-	} else {
-		size
-	}
+	let sz = ClampSvgSize(size)
 	let col = if color.Len() == 0 {
 		"currentColor"
 	} else {
@@ -139,6 +256,163 @@ pub fun RenderSvg(name: String, size: I64, color: String, strokeWidth: F64) -> ?
 	sb.Append(EscapeSvgAttr(icon.name))
 	sb.Append(#""><path d=""#)
 	sb.Append(EscapeSvgAttr(icon.pathData))
+	sb.Append("\"/></svg>")
+	.Some(sb.Build())
+}
+
+/// Builds an accessible, XSS-safe inline `<svg>` string using `opts` (`aria-label`, `<title>`,
+/// `aria-hidden`, `role="img"`, `class`, `focusable`). Returns `.None` on unknown icons.
+pub fun RenderSvgWithOptions(name: String, opts: SvgRenderOptions) -> ?String {
+	let icon = match GetIcon(name) {
+		.Some(ic) => ic
+		.None => return .None
+	}
+	let sz = ClampSvgSize(opts.size)
+	let col = if opts.color.Len() == 0 {
+		"currentColor"
+	} else {
+		opts.color
+	}
+	let sb = StringBuilder.New()
+	sb.Append(#"<svg xmlns="http://www.w3.org/2000/svg" width=""#)
+	sb.Append(sz.ToString())
+	sb.Append(#"" height=""#)
+	sb.Append(sz.ToString())
+	sb.Append(#"" viewBox="0 0 24 24" fill="none" stroke=""#)
+	sb.Append(EscapeSvgAttr(col))
+	sb.Append(#"" stroke-width=""#)
+	sb.Append(FormatStroke(opts.strokeWidth))
+	sb.Append(#"" stroke-linecap="round" stroke-linejoin="round" data-icon=""#)
+	sb.Append(EscapeSvgAttr(icon.name))
+	sb.AppendByte(b'"')
+	if opts.className.Len() > 0 {
+		sb.Append(#" class=""#)
+		sb.Append(EscapeSvgAttr(opts.className))
+		sb.AppendByte(b'"')
+	}
+	if opts.ariaLabel.Len() > 0 {
+		sb.Append(#" role="img" aria-label=""#)
+		sb.Append(EscapeSvgAttr(opts.ariaLabel))
+		sb.AppendByte(b'"')
+	} else if opts.title.Len() > 0 {
+		sb.Append(#" role="img""#)
+	} else {
+		sb.Append(#" aria-hidden="true""#)
+	}
+	if !opts.focusable {
+		sb.Append(#" focusable="false""#)
+	}
+	sb.AppendByte(b'>')
+	if opts.title.Len() > 0 {
+		sb.Append("<title>")
+		sb.Append(EscapeSvgAttr(opts.title))
+		sb.Append("</title>")
+	}
+	sb.Append(#"<path d=""#)
+	sb.Append(EscapeSvgAttr(icon.pathData))
+	sb.Append("\"/></svg>")
+	.Some(sb.Build())
+}
+
+/// Builds a hidden SVG `<symbol>` sprite sheet containing all requested `names` (deduplicated).
+/// Fails closed (returns `.None`) if `names` is empty or ANY requested icon is unknown.
+pub fun RenderSprite(names: List[String], idPrefix: String) -> ?String {
+	if names.Len() == 0 {
+		return .None
+	}
+	let prefix = if idPrefix.Len() == 0 {
+		"icon-"
+	} else {
+		SanitizeSymbolId(idPrefix)
+	}
+	let seen: Map[String, Bool] = [:]
+	let resolved: List[IconDef] = []
+	var i: I64 = 0
+	for i < names.Len() {
+		let nm = names[i]
+		let ic = match GetIcon(nm) {
+			.Some(v) => v
+			.None => return .None
+		}
+		if !seen.Has(ic.name) {
+			seen.Set(ic.name, true)
+			resolved.Push(ic)
+		}
+		i += 1
+	}
+	let sb = StringBuilder.New()
+	sb.Append(#"<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true"><defs>"#)
+	i = 0
+	for i < resolved.Len() {
+		let ic = resolved[i]
+		sb.Append(#"<symbol id=""#)
+		sb.Append(prefix)
+		sb.Append(SanitizeSymbolId(ic.name))
+		sb.Append(#"" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d=""#)
+		sb.Append(EscapeSvgAttr(ic.pathData))
+		sb.Append("\"/></symbol>")
+		i += 1
+	}
+	sb.Append("</defs></svg>")
+	.Some(sb.Build())
+}
+
+/// Builds an accessible inline `<svg><use href="#..."/></svg>` referencing a symbol from `RenderSprite`.
+/// Fails closed (returns `.None`) if `name` is unknown.
+pub fun RenderSpriteUse(name: String, idPrefix: String, opts: SvgRenderOptions) -> ?String {
+	let icon = match GetIcon(name) {
+		.Some(ic) => ic
+		.None => return .None
+	}
+	let prefix = if idPrefix.Len() == 0 {
+		"icon-"
+	} else {
+		SanitizeSymbolId(idPrefix)
+	}
+	let sz = ClampSvgSize(opts.size)
+	let col = if opts.color.Len() == 0 {
+		"currentColor"
+	} else {
+		opts.color
+	}
+	let sb = StringBuilder.New()
+	sb.Append(#"<svg xmlns="http://www.w3.org/2000/svg" width=""#)
+	sb.Append(sz.ToString())
+	sb.Append(#"" height=""#)
+	sb.Append(sz.ToString())
+	sb.Append(#"" viewBox="0 0 24 24" fill="none" stroke=""#)
+	sb.Append(EscapeSvgAttr(col))
+	sb.Append(#"" stroke-width=""#)
+	sb.Append(FormatStroke(opts.strokeWidth))
+	sb.Append(#"" data-icon=""#)
+	sb.Append(EscapeSvgAttr(icon.name))
+	sb.AppendByte(b'"')
+	if opts.className.Len() > 0 {
+		sb.Append(#" class=""#)
+		sb.Append(EscapeSvgAttr(opts.className))
+		sb.AppendByte(b'"')
+	}
+	if opts.ariaLabel.Len() > 0 {
+		sb.Append(#" role="img" aria-label=""#)
+		sb.Append(EscapeSvgAttr(opts.ariaLabel))
+		sb.AppendByte(b'"')
+	} else if opts.title.Len() > 0 {
+		sb.Append(#" role="img""#)
+	} else {
+		sb.Append(#" aria-hidden="true""#)
+	}
+	if !opts.focusable {
+		sb.Append(#" focusable="false""#)
+	}
+	sb.AppendByte(b'>')
+	if opts.title.Len() > 0 {
+		sb.Append("<title>")
+		sb.Append(EscapeSvgAttr(opts.title))
+		sb.Append("</title>")
+	}
+	sb.Append(##"<use href="#"##)
+	sb.Append(prefix)
+	sb.Append(SanitizeSymbolId(icon.name))
 	sb.Append("\"/></svg>")
 	.Some(sb.Build())
 }
@@ -175,7 +449,7 @@ def DefaultIconSet: IconProvider {
 fun SkipIconSep(bs: Slice[U8], pos: I64) -> I64 {
 	var i = pos
 	let n = bs.Len()
-	for i < n && (bs[i] == b' ' || bs[i] == b'\t' || bs[i] == b',' || bs[i] == b'\n') {
+	for i < n && (bs[i] == b' ' || bs[i] == b'\t' || bs[i] == b',' || bs[i] == b'\n' || bs[i] == b'\r') {
 		i += 1
 	}
 	i
@@ -267,8 +541,22 @@ fun ReadIconNum(bs: Slice[U8], pos: I64) -> ?IconNum {
 	}
 }
 
-/// Renders an icon's geometric strokes onto a `draw2d.SurfaceRgba` at `(dstX, dstY)` with `size x size`.
-/// Returns `true` if the icon existed and was rendered.
+fun ReadIconFlag(bs: Slice[U8], pos: I64) -> ?IconNum {
+	let i = SkipIconSep(bs, pos)
+	if i >= bs.Len() {
+		return .None
+	}
+	if bs[i] == b'0' {
+		return .Some(IconNum{ val: 0.0; next: i + 1 })
+	}
+	if bs[i] == b'1' {
+		return .Some(IconNum{ val: 1.0; next: i + 1 })
+	}
+	.None
+}
+
+/// Renders an icon's geometric strokes onto a `draw2d.CanvasRgba` at `(dstX, dstY)` with `size x size`.
+/// Returns `true` if the icon existed and `size` is within `1..=MAX_ICON_RASTER_SIZE`.
 pub fun RenderIconToSurface(
 	name: String,
 	var surf: draw2d.CanvasRgba,
@@ -282,15 +570,16 @@ pub fun RenderIconToSurface(
 		.Some(ic) => ic
 		.None => return false
 	}
-	if size <= 0 {
+	if size <= 0 || size > MAX_ICON_RASTER_SIZE {
 		return false
 	}
 	let scale = size as F64 / 24.0
-	let thick = if strokeWidth * scale < 1.0 {
-		1.0
+	let sw = if !(strokeWidth > 0.1) {
+		1.5
 	} else {
-		strokeWidth * scale
+		strokeWidth
 	}
+	let thick = if sw * scale < 1.0 { 1.0 } else { sw * scale }
 	let ox = dstX as F64
 	let oy = dstY as F64
 	let bs = icon.pathData.Bytes()
@@ -432,9 +721,23 @@ pub fun RenderIconToSurface(
 				.None => break
 			}
 			let isRel = cmd == b's' || cmd == b'q'
+			let x1 = if isRel { cx + r1.val } else { r1.val }
+			let y1 = if isRel { cy + r2.val } else { r2.val }
 			let nx = if isRel { cx + r3.val } else { r3.val }
 			let ny = if isRel { cy + r4.val } else { r4.val }
-			surf.DrawLineAA(ox + cx * scale, oy + cy * scale, ox + nx * scale, oy + ny * scale, thick, color)
+			var px = cx
+			var py = cy
+			var k: I64 = 1
+			for k <= 8 {
+				let t = k as F64 / 8.0
+				let mt = 1.0 - t
+				let qx = mt * mt * cx + 2.0 * mt * t * x1 + t * t * nx
+				let qy = mt * mt * cy + 2.0 * mt * t * y1 + t * t * ny
+				surf.DrawLineAA(ox + px * scale, oy + py * scale, ox + qx * scale, oy + qy * scale, thick, color)
+				px = qx
+				py = qy
+				k += 1
+			}
 			cx = nx
 			cy = ny
 			i = r4.next
@@ -451,11 +754,11 @@ pub fun RenderIconToSurface(
 				.Some(p) => p
 				.None => break
 			}
-			let r4 = match ReadIconNum(bs, r3.next) {
+			let r4 = match ReadIconFlag(bs, r3.next) {
 				.Some(p) => p
 				.None => break
 			}
-			let r5 = match ReadIconNum(bs, r4.next) {
+			let r5 = match ReadIconFlag(bs, r4.next) {
 				.Some(p) => p
 				.None => break
 			}
@@ -489,8 +792,9 @@ pub fun RenderIconToSurface(
 }
 
 /// Renders an icon into a fresh `size x size` packed `U32` (`0xRRGGBBAA`) buffer.
+/// Fails closed (returns `.None`) if `name` is unknown or `size` is outside `1..=MAX_ICON_RASTER_SIZE`.
 pub fun RenderIconRgba(name: String, size: I64, bgColor: U32, fgColor: U32, strokeWidth: F64) -> ?List[U32] {
-	if size <= 0 || size > 512 {
+	if size <= 0 || size > MAX_ICON_RASTER_SIZE {
 		return .None
 	}
 	var surf = draw2d.CanvasRgba.NewFilled(size, size, bgColor)

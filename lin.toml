@@ -1,6 +1,6 @@
 [package]
 name = "icons"
-version = "0.1.0"
+version = "0.1.1"
 lin = ">=0.22.0-rc.1"
 entry = "src"
 description = "Pure-Lin 208+ geometric vector icon library compiled into .rodata across 8 categories (System, Navigation, Data, Server, Security, Industrial, Media, Office) with IconProvider trait, safe inline SVG output, raw Path d getter, and draw2d rasterization."
