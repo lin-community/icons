@@ -1,0 +1,61 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.strings
+import std.testing
+
+@Test
+fun TestCatalogCoverageCategoriesAndUniqueness(t: ^testing.Test) {
+	t.Assert(ICON_COUNT >= 208, "must ship at least 208 compiled icons")
+	let cats: List[IconCategory] = [
+		.System, .Navigation, .Data, .Server, .Security, .Industrial, .Media, .Office,
+	]
+	var total: I64 = 0
+	var ci: I64 = 0
+	for ci < cats.Len() {
+		let list = ListByCategory(cats[ci])
+		t.Assert(list.Len() >= 26, "every category must have >= 26 icons")
+		total += list.Len()
+		ci += 1
+	}
+	t.Equal(total, ICON_COUNT)
+
+	let set = DefaultIconSet.New()
+	t.Assert(set.HasIcon("shield-check"), "security icon present")
+	t.Assert(set.HasIcon("database"), "data icon present")
+	t.Assert(set.HasIcon("server"), "server icon present")
+	t.Assert(set.HasIcon("factory"), "industrial icon present")
+	t.Assert(!set.HasIcon("no-such-icon-xyz"), "unknown icon returns false")
+}
+
+@Test
+fun TestInlineSvgEscapingAndDraw2dRaster(t: ^testing.Test) {
+	let set = DefaultIconSet.New()
+	let svgStr = match set.ToSvg("check", 32, #"" onclick="alert(1)"#, 2.0) {
+		.Some(s) => s
+		.None => {
+			t.Fail("ToSvg failed for check")
+			return
+		}
+	}
+	t.Assert(svgStr.StartsWith("<svg "), "valid svg start")
+	t.Assert(svgStr.Contains(#"width="32""#), "custom size emitted")
+	t.Assert(!svgStr.Contains("onclick=\"alert"), "attribute injection must be escaped")
+	t.Assert(svgStr.Contains("&quot;"), "quotes must be escaped")
+
+	match RenderIconRgba("settings", 32, 0x00000000u32, 0x22D3EEFFu32, 2.0) {
+		.Some(buf) => {
+			t.Equal(buf.Len(), 32 * 32)
+			var painted: I64 = 0
+			var i: I64 = 0
+			for i < buf.Len() {
+				if buf[i] != 0u32 {
+					painted += 1
+				}
+				i += 1
+			}
+			t.Assert(painted > 20, "rasterized icon must draw visible pixels")
+		}
+		.None => t.Fail("RenderIconRgba failed for settings")
+	}
+	t.Assert(RenderIconRgba("missing", 24, 0u32, 0xFFFFFFFFu32, 2.0).IsNone(), "missing icon returns None")
+}

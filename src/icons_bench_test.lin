@@ -1,0 +1,23 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchIconInlineSvg(b: ^testing.Bench) {
+	b.Iter { =>
+		match RenderSvg("shield-check", 24, "#22d3ee", 2.0) {
+			.Some(s) => b.Keep(s.Len())
+			.None => b.Keep(0)
+		}
+	}
+}
+
+@Bench
+fun BenchIconRaster24x24(b: ^testing.Bench) {
+	b.Iter { =>
+		match RenderIconRgba("database", 24, 0u32, 0x22D3EEFFu32, 1.8) {
+			.Some(buf) => b.Keep(buf.Len())
+			.None => b.Keep(0)
+		}
+	}
+}

@@ -1,0 +1,501 @@
+//! `IconProvider` DIP trait, default `.rodata` catalog lookup, safe inline `<svg>`
+//! serialization, raw Path `d` getter, and lightweight `draw2d` RGBA rasterizer.
+
+import core.math
+import draw2d
+
+/// Dependency-inversion contract for icon providers consumed by UI kits and report engines.
+pub trait IconProvider {
+	fun HasIcon(self, name: String) -> Bool
+	fun PathData(self, name: String) -> ?String
+	fun ToSvg(self, name: String, size: I64, color: String, strokeWidth: F64) -> ?String
+}
+
+/// Default zero-heap `.rodata` provider serving all 208 compiled icons across 8 categories.
+pub struct DefaultIconSet {}
+
+fun CatFromId(id: U8) -> IconCategory {
+	match id as I64 {
+		0 => .System
+		1 => .Navigation
+		2 => .Data
+		3 => .Server
+		4 => .Security
+		5 => .Industrial
+		6 => .Media
+		_ => .Office
+	}
+}
+
+/// Finds an icon's index in the compiled `.rodata` catalog (`-1` if absent).
+pub fun FindIconIndex(name: String) -> I64 {
+	var i: I64 = 0
+	for i < ICON_COUNT {
+		if ICON_NAMES[i] == name {
+			return i
+		}
+		i += 1
+	}
+	-1
+}
+
+/// Looks up full metadata and Path `d` for `name`.
+pub fun GetIcon(name: String) -> ?IconDef {
+	let idx = FindIconIndex(name)
+	if idx < 0 {
+		return .None
+	}
+	.Some(IconDef{
+		name: ICON_NAMES[idx]
+		category: CatFromId(ICON_CAT_IDS[idx])
+		pathData: ICON_PATHS[idx]
+	})
+}
+
+/// Lists all compiled icon names belonging to `cat`.
+pub fun ListByCategory(cat: IconCategory) -> List[String] {
+	let want = cat.Name()
+	let out: List[String] = []
+	var i: I64 = 0
+	for i < ICON_COUNT {
+		if CatFromId(ICON_CAT_IDS[i]).Name() == want {
+			out.Push(ICON_NAMES[i])
+		}
+		i += 1
+	}
+	out
+}
+
+/// Escapes untrusted XML attribute values (`&`, `<`, `>`, `"`, `'`) to prevent XSS.
+pub fun EscapeSvgAttr(s: String) -> String {
+	let bs = s.Bytes()
+	let sb = StringBuilder.WithCapacity(bs.Len())
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b == b'&' {
+			sb.Append("&amp;")
+		} else if b == b'<' {
+			sb.Append("&lt;")
+		} else if b == b'>' {
+			sb.Append("&gt;")
+		} else if b == b'"' {
+			sb.Append("&quot;")
+		} else if b == b'\'' {
+			sb.Append("&#39;")
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun FormatStroke(v: F64) -> String {
+	let clamped = if v <= 0.1 {
+		1.5
+	} else if v > 8.0 {
+		8.0
+	} else {
+		v
+	}
+	let whole = clamped as I64
+	let frac = ((clamped - whole as F64) * 10.0 + 0.5) as I64
+	if frac <= 0 {
+		whole.ToString()
+	} else {
+		whole.ToString() + "." + frac.ToString()
+	}
+}
+
+/// Builds a safe inline `<svg>` string for `name` with escaped attributes.
+pub fun RenderSvg(name: String, size: I64, color: String, strokeWidth: F64) -> ?String {
+	let icon = match GetIcon(name) {
+		.Some(ic) => ic
+		.None => return .None
+	}
+	let sz = if size <= 0 {
+		24
+	} else if size > 1024 {
+		1024
+	} else {
+		size
+	}
+	let col = if color.Len() == 0 {
+		"currentColor"
+	} else {
+		color
+	}
+	let sb = StringBuilder.New()
+	sb.Append(#"<svg xmlns="http://www.w3.org/2000/svg" width=""#)
+	sb.Append(sz.ToString())
+	sb.Append(#"" height=""#)
+	sb.Append(sz.ToString())
+	sb.Append(#"" viewBox="0 0 24 24" fill="none" stroke=""#)
+	sb.Append(EscapeSvgAttr(col))
+	sb.Append(#"" stroke-width=""#)
+	sb.Append(FormatStroke(strokeWidth))
+	sb.Append(#"" stroke-linecap="round" stroke-linejoin="round" data-icon=""#)
+	sb.Append(EscapeSvgAttr(icon.name))
+	sb.Append(#""><path d=""#)
+	sb.Append(EscapeSvgAttr(icon.pathData))
+	sb.Append("\"/></svg>")
+	.Some(sb.Build())
+}
+
+def DefaultIconSet {
+	/// Constructs the default zero-allocation icon provider.
+	pub fun New() -> DefaultIconSet {
+		DefaultIconSet{}
+	}
+}
+
+def DefaultIconSet: IconProvider {
+	pub fun HasIcon(self, name: String) -> Bool {
+		_ = self
+		FindIconIndex(name) >= 0
+	}
+
+	pub fun PathData(self, name: String) -> ?String {
+		_ = self
+		match GetIcon(name) {
+			.Some(ic) => .Some(ic.pathData)
+			.None => .None
+		}
+	}
+
+	pub fun ToSvg(self, name: String, size: I64, color: String, strokeWidth: F64) -> ?String {
+		_ = self
+		RenderSvg(name, size, color, strokeWidth)
+	}
+}
+
+// --- Lightweight draw2d Path Rasterizer (for icons 24x24 viewBox) ---
+
+fun SkipIconSep(bs: Slice[U8], pos: I64) -> I64 {
+	var i = pos
+	let n = bs.Len()
+	for i < n && (bs[i] == b' ' || bs[i] == b'\t' || bs[i] == b',' || bs[i] == b'\n') {
+		i += 1
+	}
+	i
+}
+
+fun IsIconCmd(b: U8) -> Bool {
+	b == b'M' || b == b'm' || b == b'L' || b == b'l' || b == b'H' || b == b'h' || b == b'V' ||
+		b == b'v' || b == b'C' || b == b'c' || b == b'Q' || b == b'q' || b == b'A' || b == b'a' ||
+		b == b'Z' || b == b'z' || b == b's' || b == b'S'
+}
+
+struct IconNum {
+	val: F64
+	next: I64
+}
+
+fun ParseIconF64(bs: Slice[U8], start: I64, end: I64) -> ?F64 {
+	var i = start
+	if i >= end {
+		return .None
+	}
+	var neg = false
+	if bs[i] == b'-' {
+		neg = true
+		i += 1
+	} else if bs[i] == b'+' {
+		i += 1
+	}
+	var intPart = 0.0
+	var fracPart = 0.0
+	var fracDiv = 1.0
+	var inFrac = false
+	var sawDigit = false
+	for i < end {
+		let c = bs[i]
+		if c >= b'0' && c <= b'9' {
+			sawDigit = true
+			let d = (c - b'0') as F64
+			if inFrac {
+				fracDiv = fracDiv * 10.0
+				fracPart = fracPart + d / fracDiv
+			} else {
+				intPart = intPart * 10.0 + d
+			}
+		} else if c == b'.' && !inFrac {
+			inFrac = true
+		} else {
+			return .None
+		}
+		i += 1
+	}
+	if !sawDigit {
+		return .None
+	}
+	let v = intPart + fracPart
+	.Some(if neg { -v } else { v })
+}
+
+fun ReadIconNum(bs: Slice[U8], pos: I64) -> ?IconNum {
+	var i = SkipIconSep(bs, pos)
+	let n = bs.Len()
+	if i >= n || IsIconCmd(bs[i]) {
+		return .None
+	}
+	let start = i
+	if bs[i] == b'+' || bs[i] == b'-' {
+		i += 1
+	}
+	var sawDot = false
+	var sawDigit = false
+	for i < n {
+		let c = bs[i]
+		if c >= b'0' && c <= b'9' {
+			sawDigit = true
+			i += 1
+		} else if c == b'.' && !sawDot {
+			sawDot = true
+			i += 1
+		} else {
+			break
+		}
+	}
+	if !sawDigit {
+		return .None
+	}
+	match ParseIconF64(bs, start, i) {
+		.Some(v) => .Some(IconNum{ val: v; next: i })
+		.None => .None
+	}
+}
+
+/// Renders an icon's geometric strokes onto a `draw2d.SurfaceRgba` at `(dstX, dstY)` with `size x size`.
+/// Returns `true` if the icon existed and was rendered.
+pub fun RenderIconToSurface(
+	name: String,
+	var surf: draw2d.CanvasRgba,
+	dstX: I64,
+	dstY: I64,
+	size: I64,
+	color: U32,
+	strokeWidth: F64,
+) -> Bool {
+	let icon = match GetIcon(name) {
+		.Some(ic) => ic
+		.None => return false
+	}
+	if size <= 0 {
+		return false
+	}
+	let scale = size as F64 / 24.0
+	let thick = if strokeWidth * scale < 1.0 {
+		1.0
+	} else {
+		strokeWidth * scale
+	}
+	let ox = dstX as F64
+	let oy = dstY as F64
+	let bs = icon.pathData.Bytes()
+	let n = bs.Len()
+	var i: I64 = 0
+	var cmd: U8 = 0u8
+	var cx = 0.0
+	var cy = 0.0
+	var sx = 0.0
+	var sy = 0.0
+
+	for {
+		i = SkipIconSep(bs, i)
+		if i >= n {
+			break
+		}
+		if IsIconCmd(bs[i]) {
+			cmd = bs[i]
+			i += 1
+		}
+		if cmd == b'Z' || cmd == b'z' {
+			surf.DrawLineAA(ox + cx * scale, oy + cy * scale, ox + sx * scale, oy + sy * scale, thick, color)
+			cx = sx
+			cy = sy
+			cmd = 0u8
+			continue
+		}
+		if cmd == b'M' || cmd == b'm' {
+			let r1 = match ReadIconNum(bs, i) {
+				.Some(p) => p
+				.None => break
+			}
+			let r2 = match ReadIconNum(bs, r1.next) {
+				.Some(p) => p
+				.None => break
+			}
+			cx = if cmd == b'm' { cx + r1.val } else { r1.val }
+			cy = if cmd == b'm' { cy + r2.val } else { r2.val }
+			sx = cx
+			sy = cy
+			cmd = if cmd == b'm' { b'l' } else { b'L' }
+			i = r2.next
+		} else if cmd == b'L' || cmd == b'l' {
+			let r1 = match ReadIconNum(bs, i) {
+				.Some(p) => p
+				.None => break
+			}
+			let r2 = match ReadIconNum(bs, r1.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let nx = if cmd == b'l' { cx + r1.val } else { r1.val }
+			let ny = if cmd == b'l' { cy + r2.val } else { r2.val }
+			surf.DrawLineAA(ox + cx * scale, oy + cy * scale, ox + nx * scale, oy + ny * scale, thick, color)
+			cx = nx
+			cy = ny
+			i = r2.next
+		} else if cmd == b'H' || cmd == b'h' {
+			let r1 = match ReadIconNum(bs, i) {
+				.Some(p) => p
+				.None => break
+			}
+			let nx = if cmd == b'h' { cx + r1.val } else { r1.val }
+			surf.DrawLineAA(ox + cx * scale, oy + cy * scale, ox + nx * scale, oy + cy * scale, thick, color)
+			cx = nx
+			i = r1.next
+		} else if cmd == b'V' || cmd == b'v' {
+			let r1 = match ReadIconNum(bs, i) {
+				.Some(p) => p
+				.None => break
+			}
+			let ny = if cmd == b'v' { cy + r1.val } else { r1.val }
+			surf.DrawLineAA(ox + cx * scale, oy + cy * scale, ox + cx * scale, oy + ny * scale, thick, color)
+			cy = ny
+			i = r1.next
+		} else if cmd == b'C' || cmd == b'c' {
+			let r1 = match ReadIconNum(bs, i) {
+				.Some(p) => p
+				.None => break
+			}
+			let r2 = match ReadIconNum(bs, r1.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r3 = match ReadIconNum(bs, r2.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r4 = match ReadIconNum(bs, r3.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r5 = match ReadIconNum(bs, r4.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r6 = match ReadIconNum(bs, r5.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let isRel = cmd == b'c'
+			let x1 = if isRel { cx + r1.val } else { r1.val }
+			let y1 = if isRel { cy + r2.val } else { r2.val }
+			let x2 = if isRel { cx + r3.val } else { r3.val }
+			let y2 = if isRel { cy + r4.val } else { r4.val }
+			let ex = if isRel { cx + r5.val } else { r5.val }
+			let ey = if isRel { cy + r6.val } else { r6.val }
+			var px = cx
+			var py = cy
+			var k: I64 = 1
+			for k <= 8 {
+				let t = k as F64 / 8.0
+				let mt = 1.0 - t
+				let qx = mt * mt * mt * cx + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * ex
+				let qy = mt * mt * mt * cy + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * ey
+				surf.DrawLineAA(ox + px * scale, oy + py * scale, ox + qx * scale, oy + qy * scale, thick, color)
+				px = qx
+				py = qy
+				k += 1
+			}
+			cx = ex
+			cy = ey
+			i = r6.next
+		} else if cmd == b'S' || cmd == b's' || cmd == b'Q' || cmd == b'q' {
+			let r1 = match ReadIconNum(bs, i) {
+				.Some(p) => p
+				.None => break
+			}
+			let r2 = match ReadIconNum(bs, r1.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r3 = match ReadIconNum(bs, r2.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r4 = match ReadIconNum(bs, r3.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let isRel = cmd == b's' || cmd == b'q'
+			let nx = if isRel { cx + r3.val } else { r3.val }
+			let ny = if isRel { cy + r4.val } else { r4.val }
+			surf.DrawLineAA(ox + cx * scale, oy + cy * scale, ox + nx * scale, oy + ny * scale, thick, color)
+			cx = nx
+			cy = ny
+			i = r4.next
+		} else if cmd == b'A' || cmd == b'a' {
+			let r1 = match ReadIconNum(bs, i) {
+				.Some(p) => p
+				.None => break
+			}
+			let r2 = match ReadIconNum(bs, r1.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r3 = match ReadIconNum(bs, r2.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r4 = match ReadIconNum(bs, r3.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r5 = match ReadIconNum(bs, r4.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r6 = match ReadIconNum(bs, r5.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let r7 = match ReadIconNum(bs, r6.next) {
+				.Some(p) => p
+				.None => break
+			}
+			let isRel = cmd == b'a'
+			let ex = if isRel { cx + r6.val } else { r6.val }
+			let ey = if isRel { cy + r7.val } else { r7.val }
+			let midX = (cx + ex) * 0.5
+			let midY = (cy + ey) * 0.5
+			let rad = math.Sqrt(r1.val * r1.val + r2.val * r2.val) * 0.5
+			if rad > 0.5 && (cx - ex) * (cx - ex) + (cy - ey) * (cy - ey) < 4.0 {
+				surf.StrokeCircleAA(ox + midX * scale, oy + midY * scale, rad * scale, thick, color)
+			} else {
+				surf.DrawLineAA(ox + cx * scale, oy + cy * scale, ox + ex * scale, oy + ey * scale, thick, color)
+			}
+			cx = ex
+			cy = ey
+			i = r7.next
+		} else {
+			i += 1
+		}
+	}
+	true
+}
+
+/// Renders an icon into a fresh `size x size` packed `U32` (`0xRRGGBBAA`) buffer.
+pub fun RenderIconRgba(name: String, size: I64, bgColor: U32, fgColor: U32, strokeWidth: F64) -> ?List[U32] {
+	if size <= 0 || size > 512 {
+		return .None
+	}
+	var surf = draw2d.CanvasRgba.NewFilled(size, size, bgColor)
+	if !RenderIconToSurface(name, var surf, 0, 0, size, fgColor, strokeWidth) {
+		return .None
+	}
+	.Some(surf.Pixels())
+}
