@@ -1,0 +1,391 @@
+//! Anti-aliased line/circle mask rasterizer and `draw2d` / RGBA output rendering.
+
+import core.math
+import draw2d
+
+@Inline
+@NoGC
+fun ClampFloorCoord(v: F64, lo: I64, hi: I64) -> I64 {
+	if v <= lo as F64 {
+		return lo
+	}
+	let iv = v as I64
+	if iv > hi { hi } else { iv }
+}
+
+@Inline
+@NoGC
+fun ClampCeilCoord(v: F64, lo: I64, hi: I64) -> I64 {
+	if v >= hi as F64 {
+		return hi
+	}
+	if v < lo as F64 {
+		return lo
+	}
+	let iv = v as I64
+	if v > iv as F64 {
+		let c = iv + 1
+		if c > hi { hi } else { c }
+	} else {
+		iv
+	}
+}
+
+@NoGC
+fun MaskLineAA(
+	mask: Slice[U8],
+	size: I64,
+	x0: F64,
+	y0: F64,
+	x1: F64,
+	y1: F64,
+	halfThick: F64,
+	outer: F64,
+	outerSq: F64,
+	innerSq: F64,
+) {
+	let vx = x1 - x0
+	let vy = y1 - y0
+	let lenSq = vx * vx + vy * vy
+	let pad = halfThick + 1.0
+	let loX = if x0 < x1 { x0 } else { x1 }
+	let hiX = if x0 > x1 { x0 } else { x1 }
+	let loY = if y0 < y1 { y0 } else { y1 }
+	let hiY = if y0 > y1 { y0 } else { y1 }
+	let minX = ClampFloorCoord(loX - pad, 0, size - 1)
+	let maxX = ClampCeilCoord(hiX + pad, 0, size - 1)
+	let minY = ClampFloorCoord(loY - pad, 0, size - 1)
+	let maxY = ClampCeilCoord(hiY + pad, 0, size - 1)
+	if minX > maxX || minY > maxY {
+		return
+	}
+	if lenSq <= 1e-12 {
+		var py = minY
+		for py <= maxY {
+			let dy = py as F64 + 0.5 - y0
+			let dySq = dy * dy
+			let row = py * size
+			var px = minX
+			for px <= maxX {
+				let dx = px as F64 + 0.5 - x0
+				let dSq = dx * dx + dySq
+				if dSq < outerSq {
+					let idx = row + px
+					let cur = mask[idx]
+					if cur < 255u8 {
+						let cov = if dSq <= innerSq {
+							255u8
+						} else {
+							let c = ((outer - math.Sqrt(dSq)) * 255.0 + 0.5) as I64
+							if c <= 0 {
+								0u8
+							} else if c >= 255 {
+								255u8
+							} else {
+								c as U8
+							}
+						}
+						if cov > cur {
+							mask[idx] = cov
+						}
+					}
+				}
+				px += 1
+			}
+			py += 1
+		}
+		return
+	}
+	let invLenSq = 1.0 / lenSq
+	let vxInv = vx * invLenSq
+	let vyInv = vy * invLenSq
+	var py = minY
+	for py <= maxY {
+		let pcy = py as F64 + 0.5 - y0
+		let pcyVy = pcy * vyInv
+		let row = py * size
+		var px = minX
+		var pcx = px as F64 + 0.5 - x0
+		var tRaw = pcx * vxInv + pcyVy
+		for px <= maxX {
+			let t = if tRaw <= 0.0 {
+				0.0
+			} else if tRaw >= 1.0 {
+				1.0
+			} else {
+				tRaw
+			}
+			let dx = pcx - t * vx
+			let dy = pcy - t * vy
+			let dSq = dx * dx + dy * dy
+			if dSq < outerSq {
+				let idx = row + px
+				let cur = mask[idx]
+				if cur < 255u8 {
+					let cov = if dSq <= innerSq {
+						255u8
+					} else {
+						let c = ((outer - math.Sqrt(dSq)) * 255.0 + 0.5) as I64
+						if c <= 0 {
+							0u8
+						} else if c >= 255 {
+							255u8
+						} else {
+							c as U8
+						}
+					}
+					if cov > cur {
+						mask[idx] = cov
+					}
+				}
+			}
+			px += 1
+			pcx += 1.0
+			tRaw += vxInv
+		}
+		py += 1
+	}
+}
+
+@NoGC
+fun MaskStrokeCircleAA(mask: Slice[U8], size: I64, cx: F64, cy: F64, r: F64, halfThick: F64) {
+	let outerBand = halfThick + 0.5
+	let maxR = r + outerBand + 0.5
+	let minR = if r > outerBand + 0.5 {
+		r - outerBand - 0.5
+	} else {
+		0.0
+	}
+	let maxRSq = maxR * maxR
+	let minRSq = minR * minR
+	let minX = ClampFloorCoord(cx - maxR - 1.0, 0, size - 1)
+	let maxX = ClampCeilCoord(cx + maxR + 1.0, 0, size - 1)
+	let minY = ClampFloorCoord(cy - maxR - 1.0, 0, size - 1)
+	let maxY = ClampCeilCoord(cy + maxR + 1.0, 0, size - 1)
+	if minX > maxX || minY > maxY {
+		return
+	}
+	var py = minY
+	for py <= maxY {
+		let dy = py as F64 + 0.5 - cy
+		let dySq = dy * dy
+		let row = py * size
+		var px = minX
+		for px <= maxX {
+			let dx = px as F64 + 0.5 - cx
+			let dSq = dx * dx + dySq
+			if dSq <= maxRSq && dSq >= minRSq {
+				let dist = math.Sqrt(dSq)
+				let diff = if dist >= r { dist - r } else { r - dist }
+				if diff < outerBand {
+					let cov = if diff <= halfThick - 0.5 {
+						255u8
+					} else {
+						let c = ((outerBand - diff) * 255.0 + 0.5) as I64
+						if c <= 0 {
+							0u8
+						} else if c >= 255 {
+							255u8
+						} else {
+							c as U8
+						}
+					}
+					let idx = row + px
+					if cov > mask[idx] {
+						mask[idx] = cov
+					}
+				}
+			}
+			px += 1
+		}
+		py += 1
+	}
+}
+
+fun BuildRgbaFromMask(mask: Slice[U8], bgColor: U32, fgColor: U32) -> List[U32] {
+	let n = mask.Len()
+	let out = List[U32].WithCapacity(n)
+	let fgA = (fgColor & 0xFFu32) as I64
+	if fgA <= 0 {
+		var p: I64 = 0
+		for p < n {
+			out.Push(bgColor)
+			p += 1
+		}
+		return out
+	}
+	let bgA = (bgColor & 0xFFu32) as I64
+	if bgA == 0 {
+		let fgRgb = fgColor & 0xFFFFFF00u32
+		if fgA == 255 {
+			var p: I64 = 0
+			for p < n {
+				let cov = mask[p]
+				out.Push(if cov == 0u8 {
+					bgColor
+				} else {
+					fgRgb | (cov as U32)
+				})
+				p += 1
+			}
+			return out
+		}
+		var p: I64 = 0
+		for p < n {
+			let cov = mask[p] as I64
+			if cov == 0 {
+				out.Push(bgColor)
+			} else {
+				let effA = if cov == 255 {
+					fgA
+				} else {
+					(fgA * cov + 127) / 255
+				}
+				out.Push(if effA > 0 {
+					fgRgb | (effA as U32)
+				} else {
+					bgColor
+				})
+			}
+			p += 1
+		}
+		return out
+	}
+	let fgR = ((fgColor >> 24) & 0xFFu32) as I64
+	let fgG = ((fgColor >> 16) & 0xFFu32) as I64
+	let fgB = ((fgColor >> 8) & 0xFFu32) as I64
+	let bgR = ((bgColor >> 24) & 0xFFu32) as I64
+	let bgG = ((bgColor >> 16) & 0xFFu32) as I64
+	let bgB = ((bgColor >> 8) & 0xFFu32) as I64
+	if bgA == 255 {
+		var p: I64 = 0
+		for p < n {
+			let cov = mask[p] as I64
+			if cov == 0 {
+				out.Push(bgColor)
+			} else {
+				let effA = if cov == 255 {
+					fgA
+				} else if fgA == 255 {
+					cov
+				} else {
+					(fgA * cov + 127) / 255
+				}
+				if effA >= 255 {
+					out.Push(fgColor)
+				} else if effA > 0 {
+					let inv = 255 - effA
+					let r = (fgR * effA + bgR * inv + 127) / 255
+					let g = (fgG * effA + bgG * inv + 127) / 255
+					let b = (fgB * effA + bgB * inv + 127) / 255
+					out.Push(((r as U32) << 24) | ((g as U32) << 16) | ((b as U32) << 8) | 0xFFu32)
+				} else {
+					out.Push(bgColor)
+				}
+			}
+			p += 1
+		}
+		return out
+	}
+	var p: I64 = 0
+	for p < n {
+		let cov = mask[p] as I64
+		if cov == 0 {
+			out.Push(bgColor)
+		} else {
+			let effA = if cov == 255 {
+				fgA
+			} else if fgA == 255 {
+				cov
+			} else {
+				(fgA * cov + 127) / 255
+			}
+			if effA >= 255 {
+				out.Push(fgColor)
+			} else if effA > 0 {
+				let inv = 255 - effA
+				let bgTerm = (bgA * inv + 127) / 255
+				let outA = effA + bgTerm
+				let r = (fgR * effA + bgR * bgTerm + outA / 2) / outA
+				let g = (fgG * effA + bgG * bgTerm + outA / 2) / outA
+				let b = (fgB * effA + bgB * bgTerm + outA / 2) / outA
+				out.Push(((r as U32) << 24) | ((g as U32) << 16) | ((b as U32) << 8) | (outA as U32))
+			} else {
+				out.Push(bgColor)
+			}
+		}
+		p += 1
+	}
+	out
+}
+
+fun NewZeroMask(total: I64) -> List[U8] {
+	let mask = List[U8].WithCapacity(total)
+	var i: I64 = 0
+	for i + 4 <= total {
+		mask.Push(0u8)
+		mask.Push(0u8)
+		mask.Push(0u8)
+		mask.Push(0u8)
+		i += 4
+	}
+	for i < total {
+		mask.Push(0u8)
+		i += 1
+	}
+	mask
+}
+
+/// Renders an icon's geometric strokes onto a `draw2d.CanvasRgba` at `(dstX, dstY)` with `size x size`.
+/// Returns `true` if the icon existed and `size` is within `1..=MAX_ICON_RASTER_SIZE`.
+pub fun RenderIconToSurface(
+	name: String,
+	var surf: draw2d.CanvasRgba,
+	dstX: I64,
+	dstY: I64,
+	size: I64,
+	color: U32,
+	strokeWidth: F64,
+) -> Bool {
+	if size <= 0 || size > MAX_ICON_RASTER_SIZE {
+		return false
+	}
+	let idx = CatalogFindIndex(name)
+	if idx < 0 {
+		return false
+	}
+	let total = size * size
+	if total <= 1024 {
+		let stackMask: Array[U8, 1024] = Array.Zero()
+		let sl = stackMask.AsSlice()[0..total]
+		RasterizeIconMask(idx, sl, size, strokeWidth)
+		surf.BlitAlphaMask(dstX, dstY, sl, size, size, color)
+		return true
+	}
+	let mask = NewZeroMask(total)
+	RasterizeIconMask(idx, mask.AsSlice(), size, strokeWidth)
+	surf.BlitAlphaMask(dstX, dstY, mask.AsSlice(), size, size, color)
+	true
+}
+
+/// Renders an icon into a fresh `size x size` packed `U32` (`0xRRGGBBAA`) buffer.
+/// Fails closed (returns `.None`) if `name` is unknown or `size` is outside `1..=MAX_ICON_RASTER_SIZE`.
+pub fun RenderIconRgba(name: String, size: I64, bgColor: U32, fgColor: U32, strokeWidth: F64) -> ?List[U32] {
+	if size <= 0 || size > MAX_ICON_RASTER_SIZE {
+		return .None
+	}
+	let idx = CatalogFindIndex(name)
+	if idx < 0 {
+		return .None
+	}
+	let total = size * size
+	if total <= 1024 {
+		let stackMask: Array[U8, 1024] = Array.Zero()
+		let sl = stackMask.AsSlice()[0..total]
+		RasterizeIconMask(idx, sl, size, strokeWidth)
+		return .Some(BuildRgbaFromMask(sl, bgColor, fgColor))
+	}
+	let mask = NewZeroMask(total)
+	RasterizeIconMask(idx, mask.AsSlice(), size, strokeWidth)
+	.Some(BuildRgbaFromMask(mask.AsSlice(), bgColor, fgColor))
+}

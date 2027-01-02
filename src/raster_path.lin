@@ -1,0 +1,370 @@
+//! Geometric SVG path parser and curve subdivision into alpha masks (`@NoGC`).
+
+import core.math
+
+@Inline
+@NoGC
+fun SkipIconSep(bs: Slice[U8], pos: I64) -> I64 {
+	var i = pos
+	let n = bs.Len()
+	for i < n {
+		let b = bs[i]
+		if b != b' ' && b != b',' && b != b'\t' && b != b'\n' && b != b'\r' {
+			break
+		}
+		i += 1
+	}
+	i
+}
+
+@Inline
+@NoGC
+fun IsIconCmd(b: U8) -> Bool {
+	(b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z')
+}
+
+struct IconNum {
+	val: F64
+	next: I64
+	ok: Bool
+}
+
+@Inline
+@NoGC
+fun ReadIconNum(bs: Slice[U8], pos: I64) -> IconNum {
+	var i = SkipIconSep(bs, pos)
+	let n = bs.Len()
+	if i >= n {
+		return IconNum{ val: 0.0; next: i; ok: false }
+	}
+	var neg = false
+	let first = bs[i]
+	if first == b'-' {
+		neg = true
+		i += 1
+	} else if first == b'+' {
+		i += 1
+	} else if (first < b'0' || first > b'9') && first != b'.' {
+		return IconNum{ val: 0.0; next: i; ok: false }
+	}
+	var intPart: I64 = 0
+	var fracPart: I64 = 0
+	var fracScale: F64 = 1.0
+	var inFrac = false
+	var sawDigit = false
+	for i < n {
+		let c = bs[i]
+		if c >= b'0' && c <= b'9' {
+			sawDigit = true
+			let d = (c - b'0') as I64
+			if inFrac {
+				if fracScale < 1000000000.0 {
+					fracPart = fracPart * 10 + d
+					fracScale = fracScale * 10.0
+				}
+			} else {
+				intPart = intPart * 10 + d
+			}
+			i += 1
+		} else if c == b'.' && !inFrac {
+			inFrac = true
+			i += 1
+		} else {
+			break
+		}
+	}
+	if !sawDigit {
+		return IconNum{ val: 0.0; next: i; ok: false }
+	}
+	let v = if fracPart == 0 {
+		intPart as F64
+	} else {
+		intPart as F64 + fracPart as F64 / fracScale
+	}
+	IconNum{ val: if neg { -v } else { v }; next: i; ok: true }
+}
+
+@Inline
+@NoGC
+fun ReadIconFlag(bs: Slice[U8], pos: I64) -> IconNum {
+	let i = SkipIconSep(bs, pos)
+	if i >= bs.Len() {
+		return IconNum{ val: 0.0; next: i; ok: false }
+	}
+	let b = bs[i]
+	if b == b'0' {
+		return IconNum{ val: 0.0; next: i + 1; ok: true }
+	}
+	if b == b'1' {
+		return IconNum{ val: 1.0; next: i + 1; ok: true }
+	}
+	IconNum{ val: 0.0; next: i; ok: false }
+}
+
+@NoGC
+fun RasterizeIconMask(idx: I64, mask: Slice[U8], size: I64, strokeWidth: F64) {
+	let scale = size as F64 / 24.0
+	let sw = if !(strokeWidth > 0.1) {
+		1.5
+	} else {
+		strokeWidth
+	}
+	let thick = if sw * scale < 1.0 { 1.0 } else { sw * scale }
+	let halfThick = thick * 0.5
+	let outer = halfThick + 0.5
+	let outerSq = outer * outer
+	let inner = if halfThick > 0.5 {
+		halfThick - 0.5
+	} else {
+		0.0
+	}
+	let innerSq = inner * inner
+	let curveSteps: I64 = if size <= 32 {
+		4
+	} else if size <= 64 {
+		6
+	} else {
+		8
+	}
+	let invSteps = 1.0 / curveSteps as F64
+
+	let bs = CatalogPathAt(idx).Bytes()
+	let n = bs.Len()
+	var i: I64 = 0
+	var cmd: U8 = 0u8
+	var cx = 0.0
+	var cy = 0.0
+	var sx = 0.0
+	var sy = 0.0
+
+	for {
+		i = SkipIconSep(bs, i)
+		if i >= n {
+			break
+		}
+		if IsIconCmd(bs[i]) {
+			cmd = bs[i]
+			i += 1
+		}
+		if cmd == b'Z' || cmd == b'z' {
+			MaskLineAA(mask, size, cx * scale, cy * scale, sx * scale, sy * scale, halfThick, outer, outerSq, innerSq)
+			cx = sx
+			cy = sy
+			cmd = 0u8
+			continue
+		}
+		if cmd == b'M' || cmd == b'm' {
+			let r1 = ReadIconNum(bs, i)
+			if !r1.ok {
+				break
+			}
+			let r2 = ReadIconNum(bs, r1.next)
+			if !r2.ok {
+				break
+			}
+			cx = if cmd == b'm' { cx + r1.val } else { r1.val }
+			cy = if cmd == b'm' { cy + r2.val } else { r2.val }
+			sx = cx
+			sy = cy
+			cmd = if cmd == b'm' { b'l' } else { b'L' }
+			i = r2.next
+		} else if cmd == b'L' || cmd == b'l' {
+			let r1 = ReadIconNum(bs, i)
+			if !r1.ok {
+				break
+			}
+			let r2 = ReadIconNum(bs, r1.next)
+			if !r2.ok {
+				break
+			}
+			let nx = if cmd == b'l' { cx + r1.val } else { r1.val }
+			let ny = if cmd == b'l' { cy + r2.val } else { r2.val }
+			MaskLineAA(mask, size, cx * scale, cy * scale, nx * scale, ny * scale, halfThick, outer, outerSq, innerSq)
+			cx = nx
+			cy = ny
+			i = r2.next
+		} else if cmd == b'H' || cmd == b'h' {
+			let r1 = ReadIconNum(bs, i)
+			if !r1.ok {
+				break
+			}
+			let nx = if cmd == b'h' { cx + r1.val } else { r1.val }
+			let y0 = cy * scale
+			MaskLineAA(mask, size, cx * scale, y0, nx * scale, y0, halfThick, outer, outerSq, innerSq)
+			cx = nx
+			i = r1.next
+		} else if cmd == b'V' || cmd == b'v' {
+			let r1 = ReadIconNum(bs, i)
+			if !r1.ok {
+				break
+			}
+			let ny = if cmd == b'v' { cy + r1.val } else { r1.val }
+			let x0 = cx * scale
+			MaskLineAA(mask, size, x0, cy * scale, x0, ny * scale, halfThick, outer, outerSq, innerSq)
+			cy = ny
+			i = r1.next
+		} else if cmd == b'C' || cmd == b'c' {
+			let r1 = ReadIconNum(bs, i)
+			if !r1.ok {
+				break
+			}
+			let r2 = ReadIconNum(bs, r1.next)
+			if !r2.ok {
+				break
+			}
+			let r3 = ReadIconNum(bs, r2.next)
+			if !r3.ok {
+				break
+			}
+			let r4 = ReadIconNum(bs, r3.next)
+			if !r4.ok {
+				break
+			}
+			let r5 = ReadIconNum(bs, r4.next)
+			if !r5.ok {
+				break
+			}
+			let r6 = ReadIconNum(bs, r5.next)
+			if !r6.ok {
+				break
+			}
+			let isRel = cmd == b'c'
+			let sx0 = cx * scale
+			let sy0 = cy * scale
+			let sx1 = (if isRel { cx + r1.val } else { r1.val }) * scale
+			let sy1 = (if isRel { cy + r2.val } else { r2.val }) * scale
+			let sx2 = (if isRel { cx + r3.val } else { r3.val }) * scale
+			let sy2 = (if isRel { cy + r4.val } else { r4.val }) * scale
+			let ex = if isRel { cx + r5.val } else { r5.val }
+			let ey = if isRel { cy + r6.val } else { r6.val }
+			let sx3 = ex * scale
+			let sy3 = ey * scale
+			var px = sx0
+			var py = sy0
+			var k: I64 = 1
+			for k <= curveSteps {
+				let t = k as F64 * invSteps
+				let mt = 1.0 - t
+				let mt2 = mt * mt
+				let t2 = t * t
+				let b0 = mt2 * mt
+				let b1 = 3.0 * mt2 * t
+				let b2 = 3.0 * mt * t2
+				let b3 = t2 * t
+				let qx = b0 * sx0 + b1 * sx1 + b2 * sx2 + b3 * sx3
+				let qy = b0 * sy0 + b1 * sy1 + b2 * sy2 + b3 * sy3
+				MaskLineAA(mask, size, px, py, qx, qy, halfThick, outer, outerSq, innerSq)
+				px = qx
+				py = qy
+				k += 1
+			}
+			cx = ex
+			cy = ey
+			i = r6.next
+		} else if cmd == b'S' || cmd == b's' || cmd == b'Q' || cmd == b'q' {
+			let r1 = ReadIconNum(bs, i)
+			if !r1.ok {
+				break
+			}
+			let r2 = ReadIconNum(bs, r1.next)
+			if !r2.ok {
+				break
+			}
+			let r3 = ReadIconNum(bs, r2.next)
+			if !r3.ok {
+				break
+			}
+			let r4 = ReadIconNum(bs, r3.next)
+			if !r4.ok {
+				break
+			}
+			let isRel = cmd == b's' || cmd == b'q'
+			let sx0 = cx * scale
+			let sy0 = cy * scale
+			let sx1 = (if isRel { cx + r1.val } else { r1.val }) * scale
+			let sy1 = (if isRel { cy + r2.val } else { r2.val }) * scale
+			let nx = if isRel { cx + r3.val } else { r3.val }
+			let ny = if isRel { cy + r4.val } else { r4.val }
+			let sx2 = nx * scale
+			let sy2 = ny * scale
+			var px = sx0
+			var py = sy0
+			var k: I64 = 1
+			for k <= curveSteps {
+				let t = k as F64 * invSteps
+				let mt = 1.0 - t
+				let b0 = mt * mt
+				let b1 = 2.0 * mt * t
+				let b2 = t * t
+				let qx = b0 * sx0 + b1 * sx1 + b2 * sx2
+				let qy = b0 * sy0 + b1 * sy1 + b2 * sy2
+				MaskLineAA(mask, size, px, py, qx, qy, halfThick, outer, outerSq, innerSq)
+				px = qx
+				py = qy
+				k += 1
+			}
+			cx = nx
+			cy = ny
+			i = r4.next
+		} else if cmd == b'A' || cmd == b'a' {
+			let r1 = ReadIconNum(bs, i)
+			if !r1.ok {
+				break
+			}
+			let r2 = ReadIconNum(bs, r1.next)
+			if !r2.ok {
+				break
+			}
+			let r3 = ReadIconNum(bs, r2.next)
+			if !r3.ok {
+				break
+			}
+			let r4 = ReadIconFlag(bs, r3.next)
+			if !r4.ok {
+				break
+			}
+			let r5 = ReadIconFlag(bs, r4.next)
+			if !r5.ok {
+				break
+			}
+			let r6 = ReadIconNum(bs, r5.next)
+			if !r6.ok {
+				break
+			}
+			let r7 = ReadIconNum(bs, r6.next)
+			if !r7.ok {
+				break
+			}
+			let isRel = cmd == b'a'
+			let ex = if isRel { cx + r6.val } else { r6.val }
+			let ey = if isRel { cy + r7.val } else { r7.val }
+			let dx = cx - ex
+			let dy = cy - ey
+			let radSq = r1.val * r1.val + r2.val * r2.val
+			if radSq > 1.0 && dx * dx + dy * dy < 4.0 {
+				let midX = (cx + ex) * 0.5
+				let midY = (cy + ey) * 0.5
+				let rad = math.Sqrt(radSq) * 0.5
+				MaskStrokeCircleAA(mask, size, midX * scale, midY * scale, rad * scale, halfThick)
+			} else {
+				MaskLineAA(
+					mask,
+					size,
+					cx * scale,
+					cy * scale,
+					ex * scale,
+					ey * scale,
+					halfThick,
+					outer,
+					outerSq,
+					innerSq,
+				)
+			}
+			cx = ex
+			cy = ey
+			i = r7.next
+		} else {
+			i += 1
+		}
+	}
+}

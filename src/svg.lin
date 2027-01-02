@@ -1,0 +1,412 @@
+//! XSS-safe inline `<svg>` and `<symbol>` sprite serialization with accessibility support.
+
+@Inline
+@NoGC
+fun FirstEscapeByte(bs: Slice[U8]) -> I64 {
+	let n = bs.Len()
+	var i: I64 = 0
+	for i < n {
+		let b = bs[i]
+		if b == b'&' || b == b'<' || b == b'>' || b == b'"' || b == b'\'' {
+			return i
+		}
+		i += 1
+	}
+	-1
+}
+
+fun AppendSvgEscaped(sb: StringBuilder, s: String) {
+	let bs = s.Bytes()
+	let first = FirstEscapeByte(bs)
+	if first < 0 {
+		sb.Append(s)
+		return
+	}
+	let n = bs.Len()
+	var segStart: I64 = 0
+	var i = first
+	for i < n {
+		let b = bs[i]
+		if b == b'&' || b == b'<' || b == b'>' || b == b'"' || b == b'\'' {
+			if i > segStart {
+				sb.Append(s.Slice(segStart, i))
+			}
+			if b == b'&' {
+				sb.Append("&amp;")
+			} else if b == b'<' {
+				sb.Append("&lt;")
+			} else if b == b'>' {
+				sb.Append("&gt;")
+			} else if b == b'"' {
+				sb.Append("&quot;")
+			} else {
+				sb.Append("&#39;")
+			}
+			segStart = i + 1
+		}
+		i += 1
+	}
+	if segStart < n {
+		sb.Append(s.Slice(segStart, n))
+	}
+}
+
+/// Escapes untrusted XML attribute & text values (`&`, `<`, `>`, `"`, `'`) to prevent XSS.
+pub fun EscapeSvgAttr(s: String) -> String {
+	let bs = s.Bytes()
+	let first = FirstEscapeByte(bs)
+	if first < 0 {
+		return s
+	}
+	let sb = StringBuilder.WithCapacity(bs.Len() + 16)
+	AppendSvgEscaped(sb, s)
+	sb.Build()
+}
+
+@Inline
+@NoGC
+fun IsSafeSymbolByte(b: U8) -> Bool {
+	(b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-' || b == b'_'
+}
+
+@Inline
+@NoGC
+fun FirstUnsafeSymbolByte(bs: Slice[U8]) -> I64 {
+	let n = bs.Len()
+	var i: I64 = 0
+	for i < n {
+		if !IsSafeSymbolByte(bs[i]) {
+			return i
+		}
+		i += 1
+	}
+	-1
+}
+
+fun AppendSanitizedSymbolId(sb: StringBuilder, raw: String) {
+	let bs = raw.Bytes()
+	let first = FirstUnsafeSymbolByte(bs)
+	if first < 0 {
+		sb.Append(raw)
+		return
+	}
+	if first > 0 {
+		sb.Append(raw.Slice(0, first))
+	}
+	let n = bs.Len()
+	var i = first
+	for i < n {
+		let b = bs[i]
+		if IsSafeSymbolByte(b) {
+			sb.AppendByte(b)
+		} else {
+			sb.AppendByte(b'-')
+		}
+		i += 1
+	}
+}
+
+/// Sanitizes an SVG `<symbol>` ID fragment/prefix to safe `[A-Za-z0-9_-]` characters.
+pub fun SanitizeSymbolId(raw: String) -> String {
+	let bs = raw.Bytes()
+	let first = FirstUnsafeSymbolByte(bs)
+	if first < 0 {
+		return raw
+	}
+	let sb = StringBuilder.WithCapacity(bs.Len())
+	AppendSanitizedSymbolId(sb, raw)
+	sb.Build()
+}
+
+@Inline
+fun AppendSmallPosInt(sb: StringBuilder, v: I64) {
+	if v >= 1000 {
+		let d0 = v / 1000
+		let r0 = v - d0 * 1000
+		let d1 = r0 / 100
+		let r1 = r0 - d1 * 100
+		let d2 = r1 / 10
+		let d3 = r1 - d2 * 10
+		sb.AppendByte(b'0' + d0 as U8)
+		sb.AppendByte(b'0' + d1 as U8)
+		sb.AppendByte(b'0' + d2 as U8)
+		sb.AppendByte(b'0' + d3 as U8)
+	} else if v >= 100 {
+		let d0 = v / 100
+		let r0 = v - d0 * 100
+		let d1 = r0 / 10
+		let d2 = r0 - d1 * 10
+		sb.AppendByte(b'0' + d0 as U8)
+		sb.AppendByte(b'0' + d1 as U8)
+		sb.AppendByte(b'0' + d2 as U8)
+	} else if v >= 10 {
+		let d0 = v / 10
+		let d1 = v - d0 * 10
+		sb.AppendByte(b'0' + d0 as U8)
+		sb.AppendByte(b'0' + d1 as U8)
+	} else {
+		sb.AppendByte(b'0' + v as U8)
+	}
+}
+
+@Inline
+fun AppendStroke(sb: StringBuilder, v: F64) {
+	let clamped = if !(v > 0.1) {
+		1.5
+	} else if v > 8.0 {
+		8.0
+	} else {
+		v
+	}
+	let tenths = (clamped * 10.0 + 0.5) as I64
+	let whole = tenths / 10
+	let frac = tenths - whole * 10
+	sb.AppendByte(b'0' + whole as U8)
+	if frac > 0 {
+		sb.AppendByte(b'.')
+		sb.AppendByte(b'0' + frac as U8)
+	}
+}
+
+@Inline
+@NoGC
+fun ClampSvgSize(size: I64) -> I64 {
+	if size <= 0 {
+		24
+	} else if size > MAX_ICON_SVG_SIZE {
+		MAX_ICON_SVG_SIZE
+	} else {
+		size
+	}
+}
+
+/// Builds a safe inline `<svg>` string for `name` with escaped attributes.
+/// Returns `.None` (fail-closed) if `name` is not in the compiled catalog.
+pub fun RenderSvg(name: String, size: I64, color: String, strokeWidth: F64) -> ?String {
+	let idx = CatalogFindIndex(name)
+	if idx < 0 {
+		return .None
+	}
+	let iconName = CatalogNameAt(idx)
+	let iconPath = CatalogPathAt(idx)
+	let sz = ClampSvgSize(size)
+	let col = if color.Len() == 0 {
+		"currentColor"
+	} else {
+		color
+	}
+	let sb = StringBuilder.WithCapacity(216 + col.Len() + iconName.Len() + iconPath.Len())
+	sb.Append(#"<svg xmlns="http://www.w3.org/2000/svg" width=""#)
+	AppendSmallPosInt(sb, sz)
+	sb.Append(#"" height=""#)
+	AppendSmallPosInt(sb, sz)
+	sb.Append(#"" viewBox="0 0 24 24" fill="none" stroke=""#)
+	AppendSvgEscaped(sb, col)
+	sb.Append(#"" stroke-width=""#)
+	AppendStroke(sb, strokeWidth)
+	sb.Append(#"" stroke-linecap="round" stroke-linejoin="round" data-icon=""#)
+	sb.Append(iconName)
+	sb.Append(#""><path d=""#)
+	sb.Append(iconPath)
+	sb.Append("\"/></svg>")
+	.Some(sb.Build())
+}
+
+/// Builds an accessible, XSS-safe inline `<svg>` string using `opts` (`aria-label`, `<title>`,
+/// `aria-hidden`, `role="img"`, `class`, `focusable`). Returns `.None` on unknown icons.
+pub fun RenderSvgWithOptions(name: String, opts: SvgRenderOptions) -> ?String {
+	let idx = CatalogFindIndex(name)
+	if idx < 0 {
+		return .None
+	}
+	let iconName = CatalogNameAt(idx)
+	let iconPath = CatalogPathAt(idx)
+	let sz = ClampSvgSize(opts.size)
+	let col = if opts.color.Len() == 0 {
+		"currentColor"
+	} else {
+		opts.color
+	}
+	let extra = opts.className.Len() + opts.ariaLabel.Len() + opts.title.Len()
+	let sb = StringBuilder.WithCapacity(288 + col.Len() + iconName.Len() + iconPath.Len() + extra)
+	sb.Append(#"<svg xmlns="http://www.w3.org/2000/svg" width=""#)
+	AppendSmallPosInt(sb, sz)
+	sb.Append(#"" height=""#)
+	AppendSmallPosInt(sb, sz)
+	sb.Append(#"" viewBox="0 0 24 24" fill="none" stroke=""#)
+	AppendSvgEscaped(sb, col)
+	sb.Append(#"" stroke-width=""#)
+	AppendStroke(sb, opts.strokeWidth)
+	sb.Append(#"" stroke-linecap="round" stroke-linejoin="round" data-icon=""#)
+	sb.Append(iconName)
+	sb.AppendByte(b'"')
+	if opts.className.Len() > 0 {
+		sb.Append(#" class=""#)
+		AppendSvgEscaped(sb, opts.className)
+		sb.AppendByte(b'"')
+	}
+	if opts.ariaLabel.Len() > 0 {
+		sb.Append(#" role="img" aria-label=""#)
+		AppendSvgEscaped(sb, opts.ariaLabel)
+		sb.AppendByte(b'"')
+	} else if opts.title.Len() > 0 {
+		sb.Append(#" role="img""#)
+	} else {
+		sb.Append(#" aria-hidden="true""#)
+	}
+	if !opts.focusable {
+		sb.Append(#" focusable="false""#)
+	}
+	sb.AppendByte(b'>')
+	if opts.title.Len() > 0 {
+		sb.Append("<title>")
+		AppendSvgEscaped(sb, opts.title)
+		sb.Append("</title>")
+	}
+	sb.Append(#"<path d=""#)
+	sb.Append(iconPath)
+	sb.Append("\"/></svg>")
+	.Some(sb.Build())
+}
+
+/// Builds a hidden SVG `<symbol>` sprite sheet containing all requested `names` (deduplicated).
+/// Fails closed (returns `.None`) if `names` is empty or ANY requested icon is unknown.
+pub fun RenderSprite(names: List[String], idPrefix: String) -> ?String {
+	if names.Len() == 0 {
+		return .None
+	}
+	let prefix = if idPrefix.Len() == 0 {
+		"icon-"
+	} else {
+		SanitizeSymbolId(idPrefix)
+	}
+	var seen0: U64 = 0u64
+	var seen1: U64 = 0u64
+	var seen2: U64 = 0u64
+	var seen3: U64 = 0u64
+	let resolved = List[I64].WithCapacity(names.Len())
+	var totalBytes: I64 = 112
+	var i: I64 = 0
+	for i < names.Len() {
+		let idx = CatalogFindIndex(names[i])
+		if idx < 0 {
+			return .None
+		}
+		let bit = 1u64 << ((idx & 63) as U64)
+		let already = if idx < 64 {
+			if (seen0 & bit) != 0u64 {
+				true
+			} else {
+				seen0 = seen0 | bit
+				false
+			}
+		} else if idx < 128 {
+			if (seen1 & bit) != 0u64 {
+				true
+			} else {
+				seen1 = seen1 | bit
+				false
+			}
+		} else if idx < 192 {
+			if (seen2 & bit) != 0u64 {
+				true
+			} else {
+				seen2 = seen2 | bit
+				false
+			}
+		} else {
+			if (seen3 & bit) != 0u64 {
+				true
+			} else {
+				seen3 = seen3 | bit
+				false
+			}
+		}
+		if !already {
+			resolved.Push(idx)
+			totalBytes += 140 + prefix.Len() + CatalogNameAt(idx).Len() + CatalogPathAt(idx).Len()
+		}
+		i += 1
+	}
+	let sb = StringBuilder.WithCapacity(totalBytes)
+	sb.Append(#"<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true"><defs>"#)
+	i = 0
+	for i < resolved.Len() {
+		let idx = resolved[i]
+		sb.Append(#"<symbol id=""#)
+		sb.Append(prefix)
+		sb.Append(CatalogNameAt(idx))
+		sb.Append(#"" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d=""#)
+		sb.Append(CatalogPathAt(idx))
+		sb.Append("\"/></symbol>")
+		i += 1
+	}
+	sb.Append("</defs></svg>")
+	.Some(sb.Build())
+}
+
+/// Builds an accessible inline `<svg><use href="#..."/></svg>` referencing a symbol from `RenderSprite`.
+/// Fails closed (returns `.None`) if `name` is unknown.
+pub fun RenderSpriteUse(name: String, idPrefix: String, opts: SvgRenderOptions) -> ?String {
+	let idx = CatalogFindIndex(name)
+	if idx < 0 {
+		return .None
+	}
+	let iconName = CatalogNameAt(idx)
+	let sz = ClampSvgSize(opts.size)
+	let col = if opts.color.Len() == 0 {
+		"currentColor"
+	} else {
+		opts.color
+	}
+	let pfxLen = if idPrefix.Len() == 0 {
+		5
+	} else {
+		idPrefix.Len()
+	}
+	let extra = opts.className.Len() + opts.ariaLabel.Len() + opts.title.Len()
+	let sb = StringBuilder.WithCapacity(240 + col.Len() + pfxLen + iconName.Len() * 2 + extra)
+	sb.Append(#"<svg xmlns="http://www.w3.org/2000/svg" width=""#)
+	AppendSmallPosInt(sb, sz)
+	sb.Append(#"" height=""#)
+	AppendSmallPosInt(sb, sz)
+	sb.Append(#"" viewBox="0 0 24 24" fill="none" stroke=""#)
+	AppendSvgEscaped(sb, col)
+	sb.Append(#"" stroke-width=""#)
+	AppendStroke(sb, opts.strokeWidth)
+	sb.Append(#"" data-icon=""#)
+	sb.Append(iconName)
+	sb.AppendByte(b'"')
+	if opts.className.Len() > 0 {
+		sb.Append(#" class=""#)
+		AppendSvgEscaped(sb, opts.className)
+		sb.AppendByte(b'"')
+	}
+	if opts.ariaLabel.Len() > 0 {
+		sb.Append(#" role="img" aria-label=""#)
+		AppendSvgEscaped(sb, opts.ariaLabel)
+		sb.AppendByte(b'"')
+	} else if opts.title.Len() > 0 {
+		sb.Append(#" role="img""#)
+	} else {
+		sb.Append(#" aria-hidden="true""#)
+	}
+	if !opts.focusable {
+		sb.Append(#" focusable="false""#)
+	}
+	sb.AppendByte(b'>')
+	if opts.title.Len() > 0 {
+		sb.Append("<title>")
+		AppendSvgEscaped(sb, opts.title)
+		sb.Append("</title>")
+	}
+	sb.Append(##"<use href="#"##)
+	if idPrefix.Len() == 0 {
+		sb.Append("icon-")
+	} else {
+		AppendSanitizedSymbolId(sb, idPrefix)
+	}
+	sb.Append(iconName)
+	sb.Append("\"/></svg>")
+	.Some(sb.Build())
+}
